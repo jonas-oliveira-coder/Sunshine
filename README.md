@@ -46,6 +46,20 @@
   <a href="https://sonarcloud.io/project/overview?id=SunshineStream_Sunshine"><img src="https://img.shields.io/sonar/quality_gate/SunshineStream_Sunshine.svg?server=https%3A%2F%2Fsonarcloud.io&style=for-the-badge&logo=sonarqubecloud&label=sonarcloud" alt="SonarCloud"></a>
 </div>
 
+## ✨ Custom Fork Features (KDE Plasma Wayland + Multi-Monitor + USB)
+
+This fork extends Sunshine with seamless multi-monitor session control, native touch/rotation support on KDE Plasma Wayland, and direct USB streaming:
+
+- **Per-Session Display Modes (`displayMode`):**
+  - `mirror_pc`: Captures your physical PC monitor via KWin (`zkde_screencast_unstable_v1_stream_output`) without creating a virtual display.
+  - `extend_virtual`: Creates a deterministic virtual display (`Virtual-Sunshine-<id>`) at the client's resolution.
+  - `device_only`: Creates a virtual display as primary and disables physical monitors via `kscreen-doctor`, with crash-safe backup (`active_physical_backup.json`) and automatic restoration on disconnect or daemon startup.
+  - `join_session`: Connects to an already-active streaming session (`targetSessionId`) instead of spawning a new virtual monitor.
+- **Active Session Listing (`/serverinfo` `<ActiveSessions>`):** Exposes active sessions (`id`, `clientName`, `displayMode`, `outputName`) so clients can choose between joining an existing screen or creating a new one.
+- **Per-Device Layout Memory (`display_layouts.json`):** Saves and restores position, rotation, scale, and priority per client `unique_id` for `extend_virtual` sessions without being overwritten by `device_only`.
+- **Native Multi-Touch & Rotation Compensation:** Routes touch events through `virtualhid` (`platf::touch_update`) instead of `abs_mouse` fallback, and tracks `wl_output::transform` for rotated touch and pen input.
+- **Hybrid Direct USB Connection (`adb_tunnel`):** Automatically detects ADB-connected Android devices and configures `adb reverse` (`47989`, `47984`, `48010`, `48015`) with a local TCP↔UDP bridge on `127.0.0.1:48015` for low-latency wired streaming.
+
 ## ℹ️ About
 
 Sunshine is a self-hosted game stream host for Moonlight.
