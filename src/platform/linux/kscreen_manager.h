@@ -31,6 +31,8 @@ namespace platf::kscreen {
     std::string name;
     bool connected = false;
     bool enabled = false;
+    int width = 0;
+    int height = 0;
     kscreen_output_state_t state;
   };
 
@@ -57,6 +59,15 @@ namespace platf::kscreen {
    * @brief Filter connected, enabled physical outputs (excluding the virtual output and any (Virtual-)Sunshine-* output).
    */
   std::vector<std::string> filter_physical_enabled_outputs(
+    const std::vector<kscreen_output_info_t> &outputs,
+    std::string_view virtual_output_name
+  );
+
+  /**
+   * @brief Compute the rightmost edge (`max(x + width)`) among still-enabled physical outputs
+   * so a virtual output can be placed without overlapping `0,0` or mirroring a physical screen.
+   */
+  int compute_non_overlapping_x(
     const std::vector<kscreen_output_info_t> &outputs,
     std::string_view virtual_output_name
   );

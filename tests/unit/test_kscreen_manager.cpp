@@ -239,4 +239,63 @@ TEST(KScreenManagerTest, ResolvesVirtualPrefixedOutputNamesAndFiltersThem) {
   EXPECT_EQ(vstate->rotation, 2);
 }
 
+TEST(KScreenManagerTest, FilterExcludesVirtualOutputsAndComputesNonOverlappingX) {
+  constexpr const char *sample_json = R"({
+    "outputs": [
+      {
+        "name": "DP-9",
+        "connected": true,
+        "enabled": true,
+        "pos": { "x": 0, "y": 0 },
+        "size": { "width": 768, "height": 1366 },
+        "rotation": 8,
+        "scale": 1.0,
+        "priority": 2
+      },
+      {
+        "name": "eDP-1",
+        "connected": true,
+        "enabled": true,
+        "pos": { "x": 768, "y": 225 },
+        "size": { "width": 1920, "height": 1080 },
+        "rotation": 1,
+        "scale": 1.25,
+        "priority": 1
+      },
+      {
+        "name": "Virtual-Sunshine-e9cb8efd",
+        "connected": true,
+        "enabled": true,
+        "pos": { "x": 0, "y": 0 },
+        "size": { "width": 1920, "height": 1080 },
+        "rotation": 1,
+        "scale": 1.0,
+        "priority": 1
+      },
+      {
+        "name": "Sunshine-deadbeef",
+        "connected": true,
+        "enabled": true,
+        "pos": { "x": 3000, "y": 0 },
+        "size": { "width": 1280, "height": 720 },
+        "rotation": 1,
+        "scale": 1.0,
+        "priority": 3
+      }
+    ]
+  })";
+
+  auto parsed = platf::kscreen::parse_kscreen_doctor_json(sample_json);
+  ASSERT_EQ(parsed.size(), 4u);
+  EXPECT_EQ(parsed[0].width, 768);
+  EXPECT_EQ(parsed[0].height, 1366);
+
+  auto phys = platf::kscreen::filter_physical_enabled_outputs(parsed, "Virtual-Sunshine-e9cb8efd");
+  ASSERT_EQ(phys.size(), 2u);
+  EXPECT_EQ(phys[0], "DP-9");
+  EXPECT_EQ(phys[1], "eDP-1");
+
+  EXPECT_EQ(platf::kscreen::compute_non_overlapping_x(parsed, "Virtual-Sunshine-e9cb8efd"), 768 + 1920);
+}
+
 #endif

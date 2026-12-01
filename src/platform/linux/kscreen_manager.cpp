@@ -302,6 +302,10 @@ namespace platf::kscreen {
         info.state.x = json_int_or(*pos_it, "x", 0);
         info.state.y = json_int_or(*pos_it, "y", 0);
       }
+      if (auto size_it = item.find("size"); size_it != item.end() && size_it->is_object()) {
+        info.width = json_int_or(*size_it, "width", 0);
+        info.height = json_int_or(*size_it, "height", 0);
+      }
       info.state.rotation = json_int_or(item, "rotation", 1);
       info.state.scale = json_double_or(item, "scale", 1.0);
       info.state.priority = json_int_or(item, "priority", 0);
@@ -356,6 +360,32 @@ namespace platf::kscreen {
       physical.push_back(out.name);
     }
     return physical;
+  }
+
+  int compute_non_overlapping_x(
+    const std::vector<kscreen_output_info_t> &outputs,
+    std::string_view virtual_output_name
+  ) {
+    const std::string resolved_vname = resolve_output_name(outputs, virtual_output_name);
+    int max_right = 0;
+    for (const auto &out : outputs) {
+      if (!out.connected || !out.enabled) {
+        continue;
+      }
+      if (
+        out.name == virtual_output_name ||
+        out.name == resolved_vname ||
+        out.name.starts_with("Sunshine-") ||
+        out.name.starts_with("Virtual-Sunshine-")
+      ) {
+        continue;
+      }
+      const int right = out.state.x + out.width;
+      if (right > max_right) {
+        max_right = right;
+      }
+    }
+    return max_right;
   }
 
   std::optional<kscreen_output_state_t> find_output_state(
@@ -440,18 +470,37 @@ namespace platf::kscreen {
       return false;
     }
 
-    std::vector<std::string> cmd_args;
-    cmd_args.push_back("output." + resolved_vname + ".enable");
-    cmd_args.push_back("output." + resolved_vname + ".rotation.none");
-    cmd_args.push_back("output." + resolved_vname + ".priority.1");
-    for (const auto &phys : physical) {
-      cmd_args.push_back("output." + phys + ".disable");
+    // 1) Enable virtual output as primary first and wait ~200ms so KWin registers it as active/primary.
+    std::vector<std::string> enable_args {
+      "output." + resolved_vname + ".enable",
+      "output." + resolved_vname + ".rotation.none",
+      "output." + resolved_vname + ".priority.1",
+    };
+
+    if (run_kscreen_doctor(enable_args) != 0) {
+      BOOST_LOG(error) << "kscreen_manager: kscreen-doctor failed to enable virtual output " << resolved_vname;
+      return false;
     }
 
-    if (run_kscreen_doctor(cmd_args) != 0) {
-      BOOST_LOG(error) << "kscreen_manager: kscreen-doctor failed to switch to device_only mode; attempting restore";
-      restore_physical_outputs(backup_path);
-      return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    // 2) Disable each physical output individually; log a warning and continue if KWin refuses on one.
+    for (const auto &phys : physical) {
+      if (run_kscreen_doctor({"output." + phys + ".disable"}) != 0) {
+        BOOST_LOG(warning) << "kscreen_manager: failed to disable physical output " << phys << "; continuing";
+      }
+    }
+
+    // 3) Re-query outputs; if any physical output is still enabled, move virtual output past max_right
+    // so it never overlaps 0,0 and never mirrors the physical screen.
+    auto post_outputs = query_kscreen_outputs();
+    if (!filter_physical_enabled_outputs(post_outputs, resolved_vname).empty()) {
+      const int max_right = compute_non_overlapping_x(post_outputs, resolved_vname);
+      BOOST_LOG(warning) << "kscreen_manager: physical output(s) still enabled after disable; moving "
+                         << resolved_vname << " to " << max_right << ",0 to prevent overlap/mirroring";
+      if (run_kscreen_doctor({"output." + resolved_vname + ".position." + std::to_string(max_right) + ",0"}) != 0) {
+        BOOST_LOG(warning) << "kscreen_manager: failed to reposition " << resolved_vname << " to " << max_right << ",0";
+      }
     }
 
     return true;
