@@ -89,6 +89,16 @@ namespace platf::kscreen {
   bool restore_physical_outputs(const std::filesystem::path &backup_path);
 
   /**
+   * @brief Query current KScreen outputs by running `kscreen-doctor -j`.
+   */
+  std::vector<kscreen_output_info_t> query_kscreen_outputs();
+
+  /**
+   * @brief Apply a saved position, rotation, scale, and priority to an output via `kscreen-doctor`.
+   */
+  bool apply_output_state(const std::string &output_name, const kscreen_output_state_t &state);
+
+  /**
    * @brief Save the extended virtual display layout for a client unique_id.
    * @note Must only be called for `extend_virtual` sessions, never `device_only`.
    */

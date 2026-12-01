@@ -796,6 +796,8 @@ namespace input {
       touch_port.env_offset_x,
       touch_port.env_offset_y,
       touch_port.output_name,
+      touch_port.transform,
+      touch_port.rotation_degrees,
     };
   }
 
@@ -1473,6 +1475,8 @@ namespace input {
       touch_port.env_offset_x,
       touch_port.env_offset_y,
       touch_port.output_name,
+      touch_port.transform,
+      touch_port.rotation_degrees,
     };
   }
 

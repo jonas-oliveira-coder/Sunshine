@@ -2432,6 +2432,8 @@ namespace stream {
       session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
 
       session->config = config;
+      session->config.monitor.display_mode = launch_session.display_mode;
+      session->config.monitor.unique_id = launch_session.unique_id;
 
       session->control.connect_data = launch_session.control_connect_data;
       session->control.feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);

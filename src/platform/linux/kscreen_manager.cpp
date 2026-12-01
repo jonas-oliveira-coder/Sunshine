@@ -366,6 +366,55 @@ namespace platf::kscreen {
     return true;
   }
 
+  std::vector<kscreen_output_info_t> query_kscreen_outputs() {
+    std::string json_out;
+    if (run_kscreen_doctor({"-j"}, &json_out) != 0) {
+      BOOST_LOG(error) << "kscreen_manager: failed to query kscreen-doctor -j";
+      return {};
+    }
+    return parse_kscreen_doctor_json(json_out);
+  }
+
+  bool apply_output_state(const std::string &output_name, const kscreen_output_state_t &state) {
+    if (output_name.empty()) {
+      return false;
+    }
+
+    const char *rotation_str = "none";
+    switch (state.rotation) {
+      case 2:
+        rotation_str = "left";
+        break;
+      case 4:
+        rotation_str = "inverted";
+        break;
+      case 8:
+        rotation_str = "right";
+        break;
+      default:
+        rotation_str = "none";
+        break;
+    }
+
+    std::vector<std::string> cmd_args;
+    cmd_args.push_back("output." + output_name + ".position." + std::to_string(state.x) + "," + std::to_string(state.y));
+    cmd_args.push_back("output." + output_name + ".rotation." + rotation_str);
+    if (state.scale > 0.0) {
+      std::ostringstream scale_ss;
+      scale_ss << state.scale;
+      cmd_args.push_back("output." + output_name + ".scale." + scale_ss.str());
+    }
+    if (state.priority > 0) {
+      cmd_args.push_back("output." + output_name + ".priority." + std::to_string(state.priority));
+    }
+
+    if (run_kscreen_doctor(cmd_args) != 0) {
+      BOOST_LOG(warning) << "kscreen_manager: failed to apply saved layout for " << output_name;
+      return false;
+    }
+    return true;
+  }
+
   void save_extended_layout(
     std::string_view unique_id,
     const std::string &output_name,

@@ -17,6 +17,7 @@
 // local includes
 #include "input.h"
 #include "platform/common.h"
+#include "rtsp.h"
 #include "thread_safe.h"
 #include "video_colorspace.h"
 
@@ -60,6 +61,8 @@ namespace video {
     int dynamicRange;  ///< Encoding color depth: 0 = 8-bit, 1 = 10-bit.
     int chromaSamplingType;  ///< Chroma sampling type: 0 = 4:2:0, 1 = 4:4:4.
     int enableIntraRefresh;  ///< Intra refresh setting: 0 = disabled, 1 = enabled.
+    rtsp_stream::display_mode_e display_mode {rtsp_stream::display_mode_e::extend_virtual};  ///< Requested display topology mode.
+    std::string unique_id;  ///< Client unique identifier for virtual output naming and layout memory.
   };
 
   /**

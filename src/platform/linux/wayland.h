@@ -699,6 +699,7 @@ namespace wl {
      */
     void wl_geometry(wl_output *, std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::int32_t, const char *, const char *, std::int32_t transform) {  // NOSONAR(cpp:S107): libwayland's wl_output geometry callback signature.
       viewport.transform = transform;
+      viewport.rotation_degrees = platf::wl_transform_to_degrees(transform);
     }
 
     /**

@@ -397,7 +397,30 @@ namespace platf {
     int env_offset_y {};  ///< Vertical origin of the full input environment in native desktop coordinates.
     std::string output_name {};  ///< Native connector name used to assign compositor-managed touch and pen devices.
     int transform {};  ///< Wayland output transform (rotation) of the display.
+    int rotation_degrees {};  ///< Rotation in degrees (0, 90, 180, 270) mapped from Wayland output transform.
   };
+
+  /**
+   * @brief Map a Wayland wl_output::transform value to clockwise rotation in degrees.
+   *
+   * @param transform Wayland output transform enum value (0..7).
+   * @return Rotation in degrees: 0, 90, 180, or 270.
+   */
+  constexpr int wl_transform_to_degrees(std::int32_t transform) noexcept {
+    switch (transform) {
+      case 1:
+      case 5:
+        return 90;
+      case 2:
+      case 6:
+        return 180;
+      case 3:
+      case 7:
+        return 270;
+      default:
+        return 0;
+    }
+  }
 
   // These values must match Limelight-internal.h's SS_FF_* constants!
   namespace platform_caps {

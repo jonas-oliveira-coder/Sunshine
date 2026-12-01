@@ -1099,11 +1099,16 @@ namespace pipewire {
       platf::desktop_geometry_t desktop;
       for (const auto &monitor : wl::monitors()) {
         desktop.add(monitor->viewport);
-        if (monitor->viewport.offset_x == offset_x && monitor->viewport.offset_y == offset_y && ((monitor->viewport.width == width && monitor->viewport.height == height) || (monitor->viewport.logical_width == width && monitor->viewport.logical_height == height))) {
+        const bool name_matches = !output_name.empty() && monitor->name == output_name;
+        const bool geometry_matches = monitor->viewport.offset_x == offset_x && monitor->viewport.offset_y == offset_y && ((monitor->viewport.width == width && monitor->viewport.height == height) || (monitor->viewport.logical_width == width && monitor->viewport.logical_height == height));
+        if (name_matches || geometry_matches) {
+          offset_x = monitor->viewport.offset_x;
+          offset_y = monitor->viewport.offset_y;
           if (logical_width <= 0 || logical_height <= 0) {
             logical_width = monitor->viewport.logical_width;
             logical_height = monitor->viewport.logical_height;
           }
+          transform = monitor->viewport.transform;
           if (output_name.empty()) {
             output_name = monitor->name;
           }
@@ -1290,6 +1295,22 @@ namespace pipewire {
       while (true) {
         if (const auto status = dead_stream_status()) {
           return *status;
+        }
+
+        const int negotiated_w = shared_state->negotiated_width.load();
+        const int negotiated_h = shared_state->negotiated_height.load();
+        if (negotiated_w > 0 && negotiated_h > 0 && (negotiated_w != width || negotiated_h != height)) {
+          BOOST_LOG(info) << "[pipewire] Stream resolution changed to "sv << negotiated_w << "x"sv << negotiated_h << ", requesting reinit"sv;
+          width = negotiated_w;
+          height = negotiated_h;
+          env_width = 0;
+          env_height = 0;
+          logical_height = 0;
+          logical_width = 0;
+          env_logical_height = 0;
+          env_logical_width = 0;
+          verify_and_update_display_parameters();
+          return reinit;
         }
 
         // Use unpaced event driven capture when possible

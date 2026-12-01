@@ -34,8 +34,10 @@
 // local includes
 #include "cuda.h"
 #include "graphics.h"
+#include "kscreen_manager.h"
 #include "pipewire.cpp"
 #include "src/platform/common.h"
+#include "src/rtsp.h"
 #include "src/video.h"
 
 using namespace std::literals;
@@ -253,6 +255,7 @@ namespace kwin {
     int height = 0;  ///< Output height in pixels.
     int pos_x = 0;  ///< Output X position in the compositor layout.
     int pos_y = 0;  ///< Output Y position in the compositor layout.
+    int32_t transform = 0;  ///< Wayland wl_output::transform value.
     // order is needed to get a sorted output list and should be updated before sorting to have current values
     /**
      * @brief Order.
@@ -398,13 +401,76 @@ namespace kwin {
      * @return 0 on success, -1 on failure. On success, node_id and
      *         output width/height/x/y are populated.
      */
-    int start(const std::string_view &output_name, int target_width = 0, int target_height = 0) {
-      // Request a virtual output stream at the client's native resolution
-      if (kde_screencast_v1_) {
+    int start(
+      const std::string_view &output_name,
+      int target_width = 0,
+      int target_height = 0,
+      rtsp_stream::display_mode_e display_mode = rtsp_stream::display_mode_e::extend_virtual,
+      const std::string &unique_id = {}
+    ) {
+      if (!kde_screencast_v1_) {
+        // No screencast protocol found. Output an error based on newly initialized permission file.
+        if (screencast_permission_helper_t::is_newly_initialized()) {
+          BOOST_LOG(error) << "[kwingrab] zkde_screencast_unstable_v1 not found in registry. "sv
+                              "A new permission desktop file was automatically created but might now have been recognized yet. "sv
+                              "Try restarting sunshine or set KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 to fully disable permission checks."sv;
+        } else {
+          BOOST_LOG(error) << "[kwingrab] zkde_screencast_unstable_v1 not found in registry. Check permission desktop file "sv
+                              "for sunshine binary or set KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 to fully disable permission checks."sv;
+        }
+        return -1;
+      }
+
+      if (display_mode == rtsp_stream::display_mode_e::mirror_pc) {
+        struct wl_output *target_output = nullptr;
+        std::shared_ptr<output_parameter_t> target_params;
+        size_t best_order = SIZE_MAX;
+
+        for (auto const &[output_, params_] : outputs) {
+          if (params_->name.rfind("Sunshine-", 0) == 0) {
+            continue;
+          }
+          if (!output_name.empty() && params_->name == output_name) {
+            target_output = output_;
+            target_params = params_;
+            break;
+          }
+          const size_t order = get_order_for_output_name(params_->name);
+          if (!target_output || order < best_order) {
+            target_output = output_;
+            target_params = params_;
+            best_order = order;
+          }
+        }
+
+        if (!target_output || !target_params) {
+          BOOST_LOG(error) << "[kwingrab] mirror_pc: no physical wl_output found to stream"sv;
+          return -1;
+        }
+
+        kde_screencast_stream_v1_ = zkde_screencast_unstable_v1_stream_output(
+          kde_screencast_v1_,
+          target_output,
+          ZKDE_SCREENCAST_UNSTABLE_V1_POINTER_EMBEDDED
+        );
+        zkde_screencast_stream_unstable_v1_add_listener(kde_screencast_stream_v1_, &stream_listener, this);
+
+        if (wait_for_stream() < 0) {
+          return -1;
+        }
+        if (stream_failed) {
+          BOOST_LOG(error) << "[kwingrab] stream_output failed: "sv << stream_error_msg;
+          return -1;
+        }
+        out_params = target_params;
+      } else {
+        // Request a virtual output stream at the client's native resolution
         static std::atomic<int> virtual_counter {0};
         const int w = target_width > 0 ? target_width : 1920;
         const int h = target_height > 0 ? target_height : 1080;
-        std::string vname = "Sunshine-Virtual-" + std::to_string(++virtual_counter);
+        std::string vname = unique_id.empty()
+          ? ("Sunshine-Virtual-" + std::to_string(++virtual_counter))
+          : platf::kscreen::virtual_output_name_for_client(unique_id);
         kde_screencast_stream_v1_ = zkde_screencast_unstable_v1_stream_virtual_output(
           kde_screencast_v1_,
           vname.c_str(),
@@ -449,17 +515,20 @@ namespace kwin {
           out_params->pos_x = 0;
           out_params->pos_y = 0;
         }
-      } else {
-        // No screencast protocol found. Output an error based on newly initialized permission file.
-        if (screencast_permission_helper_t::is_newly_initialized()) {
-          BOOST_LOG(error) << "[kwingrab] zkde_screencast_unstable_v1 not found in registry. "sv
-                              "A new permission desktop file was automatically created but might now have been recognized yet. "sv
-                              "Try restarting sunshine or set KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 to fully disable permission checks."sv;
-        } else {
-          BOOST_LOG(error) << "[kwingrab] zkde_screencast_unstable_v1 not found in registry. Check permission desktop file "sv
-                              "for sunshine binary or set KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 to fully disable permission checks."sv;
+
+        if (display_mode == rtsp_stream::display_mode_e::extend_virtual && !unique_id.empty()) {
+          if (auto saved = platf::kscreen::load_extended_layout(unique_id, platf::appdata() / "display_layouts.json")) {
+            if (platf::kscreen::apply_output_state(out_params->name, *saved)) {
+              wl_display_roundtrip(wl_display);
+            }
+          }
+        } else if (display_mode == rtsp_stream::display_mode_e::device_only) {
+          if (!platf::kscreen::enable_device_only_mode(out_params->name, platf::appdata() / "active_physical_backup.json")) {
+            BOOST_LOG(warning) << "[kwingrab] enable_device_only_mode failed for "sv << out_params->name;
+          } else {
+            wl_display_roundtrip(wl_display);
+          }
         }
-        return -1;
       }
       // Check for valid node_id and/or object serial values here, stream_ready is just an internal flag
       if (out_node_id == PW_ID_ANY && (out_objectserial & SPA_ID_INVALID) == SPA_ID_INVALID) {
@@ -586,11 +655,12 @@ namespace kwin {
     };
 
     // wl_output listener (for mode/dimensions/name)
-    static void on_output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y, int32_t pw [[maybe_unused]], int32_t ph [[maybe_unused]], int32_t subpixel [[maybe_unused]], const char *make [[maybe_unused]], const char *model [[maybe_unused]], int32_t transform [[maybe_unused]]) {  // NOSONAR(cpp:S5008): Wayland listener callbacks require a void pointer for user data.
+    static void on_output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y, int32_t pw [[maybe_unused]], int32_t ph [[maybe_unused]], int32_t subpixel [[maybe_unused]], const char *make [[maybe_unused]], const char *model [[maybe_unused]], int32_t transform) {  // NOSONAR(cpp:S5008): Wayland listener callbacks require a void pointer for user data.
       const auto *self = static_cast<screencast_t *>(data);
       const auto output_parameter = self->outputs.at(output);
       output_parameter->pos_x = x;
       output_parameter->pos_y = y;
+      output_parameter->transform = transform;
     }
 
     static void on_output_mode(void *data, struct wl_output *output, uint32_t flags, int32_t width, int32_t height, int32_t refresh [[maybe_unused]]) {  // NOSONAR(cpp:S5008): Wayland listener callbacks require a void pointer for user data.
@@ -693,13 +763,26 @@ namespace kwin {
   public:
     int target_width = 0;
     int target_height = 0;
+    rtsp_stream::display_mode_e display_mode = rtsp_stream::display_mode_e::extend_virtual;
+    std::string unique_id;
+
+    ~kwin_t() override {
+      if (display_mode == rtsp_stream::display_mode_e::device_only) {
+        platf::kscreen::restore_physical_outputs(platf::appdata() / "active_physical_backup.json");
+      } else if (display_mode == rtsp_stream::display_mode_e::extend_virtual && !unique_id.empty() && !output_name.empty()) {
+        const auto kscreen_outputs = platf::kscreen::query_kscreen_outputs();
+        if (auto state = platf::kscreen::find_output_state(kscreen_outputs, output_name)) {
+          platf::kscreen::save_extended_layout(unique_id, output_name, platf::appdata() / "display_layouts.json", *state);
+        }
+      }
+    }
 
     int configure_stream(const std::string &display_name, int &out_pipewire_fd, uint32_t &out_pipewire_node, uint64_t &out_pipewire_objectserial) override {
       screencast = std::make_unique<screencast_t>();
       if (screencast->init(true) < 0) {
         return -1;
       }
-      if (screencast->start(display_name, target_width, target_height) < 0) {
+      if (screencast->start(display_name, target_width, target_height, display_mode, unique_id) < 0) {
         return -1;
       }
       if (screencast->out_params) {
@@ -713,6 +796,7 @@ namespace kwin {
         this->offset_y = screencast->out_params->pos_y;
         this->width = screencast->out_params->width;
         this->height = screencast->out_params->height;
+        this->transform = screencast->out_params->transform;
         this->logical_width = 0;  // Explicitly mark for pipewire_display_t to try to figure this out.
         this->logical_height = 0;  // Explicitly Mark for pipewire_display_t to try to figure this out.
         return 0;
@@ -740,9 +824,15 @@ namespace platf {
       return nullptr;
     }
 
+    if (config.display_mode != rtsp_stream::display_mode_e::device_only) {
+      platf::kscreen::restore_physical_outputs(platf::appdata() / "active_physical_backup.json");
+    }
+
     auto display = std::make_shared<kwin::kwin_t>();
     display->target_width = config.width;
     display->target_height = config.height;
+    display->display_mode = config.display_mode;
+    display->unique_id = config.unique_id;
     if (display->init(hwdevice_type, display_name, config)) {
       return nullptr;
     }

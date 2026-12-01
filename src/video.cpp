@@ -2857,6 +2857,7 @@ namespace video {
         display->env_offset_y,
         display->output_name,
         display->transform,
+        platf::wl_transform_to_degrees(display->transform),
       },
       display->env_width,
       display->env_height,
