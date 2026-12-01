@@ -10,11 +10,12 @@ jobs:
   build-fedora:
     runs-on: ubuntu-latest
     container:
-      image: fedora:latest
+      image: fedora:43
     steps:
       - name: Install base tools in Fedora container
         run: |
           dnf install -y git sudo ca-certificates findutils which procps-ng
+          touch "$HOME/.bashrc"
 
       - name: Checkout
         uses: actions/checkout@v4
