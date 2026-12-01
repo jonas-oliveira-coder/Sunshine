@@ -19,6 +19,7 @@
 #endif
 #ifdef __linux__
   #include "platform/common.h"
+  #include "platform/linux/adb_tunnel.h"
   #include "platform/linux/graphics.h"
   #include "platform/linux/kscreen_manager.h"
   #include "platform/linux/misc.h"
@@ -487,6 +488,10 @@ int main(int argc, char *argv[]) {
   auto sync_mDNS = std::async(std::launch::async, [&mDNS]() {
     mDNS = platf::publish::start();
   });
+
+#ifdef __linux__
+  std::unique_ptr<platf::deinit_t> adb_tunnel = platf::adb::start();
+#endif
 
   std::unique_ptr<platf::deinit_t> upnp_unmap;
   auto sync_upnp = std::async(std::launch::async, [&upnp_unmap]() {
