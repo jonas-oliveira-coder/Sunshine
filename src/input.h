@@ -11,6 +11,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // local includes
@@ -253,4 +254,14 @@ namespace input {
    * @return The major and minor axis pair.
    */
   std::pair<float, float> scale_client_contact_area(const std::pair<float, float> &val, uint16_t rotation, const std::pair<float, float> &scalar);
+
+  /**
+   * @brief Rotate normalized [0, 1] touch coordinates to match the output's Wayland rotation.
+   *
+   * @param x Normalized horizontal coordinate in [0, 1].
+   * @param y Normalized vertical coordinate in [0, 1].
+   * @param rotation_degrees Output rotation in degrees (0, 90, 180, 270).
+   * @return Rotated normalized coordinates in [0, 1].
+   */
+  std::pair<float, float> apply_touch_rotation(float x, float y, int rotation_degrees);
 }  // namespace input

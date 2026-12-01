@@ -1533,6 +1533,20 @@ namespace input {
     return absolute_pointer_data_t {*touch_port, *coords, rotation, contact_area};
   }
 
+  std::pair<float, float> apply_touch_rotation(float x, float y, int rotation_degrees) {
+    const int normalized_deg = ((rotation_degrees % 360) + 360) % 360;
+    switch (normalized_deg) {
+      case 90:
+        return {1.0f - y, x};
+      case 180:
+        return {1.0f - x, 1.0f - y};
+      case 270:
+        return {y, 1.0f - x};
+      default:
+        return {x, y};
+    }
+  }
+
   /**
    * @brief Called to pass a touch message to the platform backend.
    * @param input The input context pointer.
@@ -1544,38 +1558,29 @@ namespace input {
       return;
     }
 
-    platf::touch_input_t touch {
+    const auto [rotated_x, rotated_y] = apply_touch_rotation(
+      pointer_data->coords.first,
+      pointer_data->coords.second,
+      pointer_data->touch_port.rotation_degrees
+    );
+
+    platf::touch_input_t rotated_touch {
       packet->eventType,
       pointer_data->rotation,
       util::endian::little(packet->pointerId),
-      pointer_data->coords.first,
-      pointer_data->coords.second,
+      rotated_x,
+      rotated_y,
       from_clamped_netfloat(packet->pressureOrDistance, 0.0f, 1.0f),
       pointer_data->contact_area.first,
       pointer_data->contact_area.second,
     };
 
 #ifdef __linux__
-    if (platf::portal_touch_update(pointer_data->touch_port, touch)) {
+    if (platf::portal_touch_update(pointer_data->touch_port, rotated_touch)) {
       return;
     }
-    if (pointer_data->touch_port.width > 0 && pointer_data->touch_port.height > 0) {
-      if (touch.eventType == LI_TOUCH_EVENT_DOWN || touch.eventType == LI_TOUCH_EVENT_MOVE) {
-        const float x = static_cast<float>(pointer_data->touch_port.offset_x) + std::clamp(touch.x, 0.0f, 1.0f) * static_cast<float>(pointer_data->touch_port.width);
-        const float y = static_cast<float>(pointer_data->touch_port.offset_y) + std::clamp(touch.y, 0.0f, 1.0f) * static_cast<float>(pointer_data->touch_port.height);
-        platf::abs_mouse(platf_input, pointer_data->touch_port, x, y);
-        if (touch.eventType == LI_TOUCH_EVENT_DOWN) {
-          platf::button_mouse(platf_input, 1, false);
-        }
-        return;
-      }
-      if (touch.eventType == LI_TOUCH_EVENT_UP || touch.eventType == LI_TOUCH_EVENT_CANCEL || touch.eventType == LI_TOUCH_EVENT_CANCEL_ALL) {
-        platf::button_mouse(platf_input, 1, true);
-        return;
-      }
-    }
 #endif
-    platf::touch_update(input->client_context.get(), pointer_data->touch_port, touch);
+    platf::touch_update(input->client_context.get(), pointer_data->touch_port, rotated_touch);
   }
 
   /**

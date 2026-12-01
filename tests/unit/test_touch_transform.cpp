@@ -5,6 +5,30 @@
 
 #include "../tests_common.h"
 
+#include "src/input.h"
+
+TEST(TouchTransformTest, RotatesNormalizedCoordinatesCorrectly) {
+  auto r0 = input::apply_touch_rotation(0.2f, 0.8f, 0);
+  EXPECT_NEAR(r0.first, 0.2f, 1e-4f);
+  EXPECT_NEAR(r0.second, 0.8f, 1e-4f);
+
+  auto r90 = input::apply_touch_rotation(0.2f, 0.8f, 90);
+  EXPECT_NEAR(r90.first, 0.2f, 1e-4f);
+  EXPECT_NEAR(r90.second, 0.2f, 1e-4f);
+
+  auto r90_asym = input::apply_touch_rotation(0.2f, 0.7f, 90);
+  EXPECT_NEAR(r90_asym.first, 0.3f, 1e-4f);
+  EXPECT_NEAR(r90_asym.second, 0.2f, 1e-4f);
+
+  auto r180 = input::apply_touch_rotation(0.2f, 0.8f, 180);
+  EXPECT_NEAR(r180.first, 0.8f, 1e-4f);
+  EXPECT_NEAR(r180.second, 0.2f, 1e-4f);
+
+  auto r270 = input::apply_touch_rotation(0.2f, 0.7f, 270);
+  EXPECT_NEAR(r270.first, 0.7f, 1e-4f);
+  EXPECT_NEAR(r270.second, 0.8f, 1e-4f);
+}
+
 #ifdef __linux__
 
   #include "src/platform/common.h"
