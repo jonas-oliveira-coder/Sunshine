@@ -66,6 +66,14 @@ namespace platf::kscreen {
   bool write_physical_backup(const std::filesystem::path &backup_path, const std::vector<std::string> &outputs);
 
   /**
+   * @brief Preserve any existing non-empty physical backup and merge newly enabled physical outputs.
+   */
+  bool preserve_or_write_physical_backup(
+    const std::filesystem::path &backup_path,
+    const std::vector<std::string> &current_physical
+  );
+
+  /**
    * @brief Read the list of physical output names from a backup JSON file.
    */
   std::vector<std::string> read_physical_backup(const std::filesystem::path &backup_path);

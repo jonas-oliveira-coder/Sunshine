@@ -10,6 +10,7 @@
   #include "src/platform/linux/kscreen_manager.h"
 
   #include <filesystem>
+  #include <fstream>
 
 TEST(KScreenManagerTest, DeterministicNameAndIsolatedLayoutPersistence) {
   auto name1 = platf::kscreen::virtual_output_name_for_client("client-abc");
@@ -98,6 +99,70 @@ TEST(KScreenManagerTest, ParsesKScreenDoctorJsonAndFiltersPhysicalOutputs) {
   ASSERT_TRUE(vstate.has_value());
   EXPECT_EQ(vstate->x, 1920);
   EXPECT_EQ(vstate->priority, 2);
+}
+
+TEST(KScreenManagerTest, PreservesNonEmptyBackupOnReentryAndMergesNewOutputs) {
+  auto backup = std::filesystem::temp_directory_path() / "test_backup_reentry.json";
+  std::filesystem::remove(backup);
+
+  ASSERT_TRUE(platf::kscreen::preserve_or_write_physical_backup(backup, {"eDP-1", "HDMI-A-1"}));
+  // Re-entry when physical monitors are already disabled returns empty list -> must preserve existing backup
+  ASSERT_TRUE(platf::kscreen::preserve_or_write_physical_backup(backup, {}));
+  auto outputs = platf::kscreen::read_physical_backup(backup);
+  ASSERT_EQ(outputs.size(), 2u);
+  EXPECT_EQ(outputs[0], "eDP-1");
+  EXPECT_EQ(outputs[1], "HDMI-A-1");
+
+  // If a new physical monitor appeared, it is merged without losing the existing ones
+  ASSERT_TRUE(platf::kscreen::preserve_or_write_physical_backup(backup, {"DP-2"}));
+  outputs = platf::kscreen::read_physical_backup(backup);
+  ASSERT_EQ(outputs.size(), 3u);
+  EXPECT_EQ(outputs[2], "DP-2");
+
+  std::filesystem::remove(backup);
+}
+
+TEST(KScreenManagerTest, NullAndMismatchedJsonFieldsDoNotThrow) {
+  constexpr const char *weird_json = R"({
+    "outputs": [
+      {
+        "name": "eDP-1",
+        "connected": null,
+        "enabled": "yes",
+        "pos": { "x": null, "y": "bad" },
+        "rotation": null,
+        "scale": "1.5",
+        "priority": false
+      }
+    ]
+  })";
+
+  auto parsed = platf::kscreen::parse_kscreen_doctor_json(weird_json);
+  ASSERT_EQ(parsed.size(), 1u);
+  EXPECT_EQ(parsed[0].name, "eDP-1");
+  EXPECT_FALSE(parsed[0].connected);
+  EXPECT_FALSE(parsed[0].enabled);
+  EXPECT_EQ(parsed[0].state.x, 0);
+  EXPECT_EQ(parsed[0].state.y, 0);
+  EXPECT_EQ(parsed[0].state.rotation, 1);
+  EXPECT_DOUBLE_EQ(parsed[0].state.scale, 1.0);
+  EXPECT_EQ(parsed[0].state.priority, 0);
+
+  auto tmp = std::filesystem::temp_directory_path() / "test_layouts_null.json";
+  std::filesystem::remove(tmp);
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    out << R"({"client-null": {"x": null, "y": "bad", "rotation": true, "scale": null, "priority": "1"}})";
+  }
+  auto loaded = platf::kscreen::load_extended_layout("client-null", tmp);
+  ASSERT_TRUE(loaded.has_value());
+  EXPECT_EQ(loaded->x, 0);
+  EXPECT_EQ(loaded->y, 0);
+  EXPECT_EQ(loaded->rotation, 1);
+  EXPECT_DOUBLE_EQ(loaded->scale, 1.0);
+  EXPECT_EQ(loaded->priority, 0);
+
+  std::filesystem::remove(tmp);
 }
 
 #endif

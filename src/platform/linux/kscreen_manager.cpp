@@ -153,6 +153,39 @@ namespace platf::kscreen {
       return parsed;
     }
 
+    /**
+     * @brief Safely read a boolean field from a JSON object without throwing on null or mismatched types.
+     */
+    bool json_bool_or(const nlohmann::json &obj, const char *key, bool fallback) {
+      auto it = obj.find(key);
+      if (it == obj.end() || !it->is_boolean()) {
+        return fallback;
+      }
+      return it->get<bool>();
+    }
+
+    /**
+     * @brief Safely read an integer field from a JSON object without throwing on null or mismatched types.
+     */
+    int json_int_or(const nlohmann::json &obj, const char *key, int fallback) {
+      auto it = obj.find(key);
+      if (it == obj.end() || !it->is_number_integer()) {
+        return fallback;
+      }
+      return it->get<int>();
+    }
+
+    /**
+     * @brief Safely read a floating-point field from a JSON object without throwing on null or mismatched types.
+     */
+    double json_double_or(const nlohmann::json &obj, const char *key, double fallback) {
+      auto it = obj.find(key);
+      if (it == obj.end() || !it->is_number()) {
+        return fallback;
+      }
+      return it->get<double>();
+    }
+
   }  // namespace
 
   std::string virtual_output_name_for_client(std::string_view unique_id) {
@@ -180,15 +213,15 @@ namespace platf::kscreen {
       }
       kscreen_output_info_t info;
       info.name = item["name"].get<std::string>();
-      info.connected = item.value("connected", false);
-      info.enabled = item.value("enabled", false);
-      if (item.contains("pos") && item["pos"].is_object()) {
-        info.state.x = item["pos"].value("x", 0);
-        info.state.y = item["pos"].value("y", 0);
+      info.connected = json_bool_or(item, "connected", false);
+      info.enabled = json_bool_or(item, "enabled", false);
+      if (auto pos_it = item.find("pos"); pos_it != item.end() && pos_it->is_object()) {
+        info.state.x = json_int_or(*pos_it, "x", 0);
+        info.state.y = json_int_or(*pos_it, "y", 0);
       }
-      info.state.rotation = item.value("rotation", 1);
-      info.state.scale = item.value("scale", 1.0);
-      info.state.priority = item.value("priority", 0);
+      info.state.rotation = json_int_or(item, "rotation", 1);
+      info.state.scale = json_double_or(item, "scale", 1.0);
+      info.state.priority = json_int_or(item, "priority", 0);
       result.push_back(std::move(info));
     }
     return result;
@@ -229,6 +262,33 @@ namespace platf::kscreen {
     return write_json_atomic(backup_path, doc);
   }
 
+  bool preserve_or_write_physical_backup(
+    const std::filesystem::path &backup_path,
+    const std::vector<std::string> &current_physical
+  ) {
+    auto existing = read_physical_backup(backup_path);
+    if (existing.empty()) {
+      return write_physical_backup(backup_path, current_physical);
+    }
+
+    // Preserve existing non-empty backup on re-entry; only append newly seen physical outputs.
+    bool changed = false;
+    for (const auto &phys : current_physical) {
+      bool already_present = false;
+      for (const auto &ex : existing) {
+        if (ex == phys) {
+          already_present = true;
+          break;
+        }
+      }
+      if (!already_present) {
+        existing.push_back(phys);
+        changed = true;
+      }
+    }
+    return changed ? write_physical_backup(backup_path, existing) : true;
+  }
+
   std::vector<std::string> read_physical_backup(const std::filesystem::path &backup_path) {
     auto doc = read_json_or_empty(backup_path);
     std::vector<std::string> outputs;
@@ -253,8 +313,9 @@ namespace platf::kscreen {
     auto parsed = parse_kscreen_doctor_json(json_out);
     auto physical = filter_physical_enabled_outputs(parsed, virtual_output_name);
 
-    // Persist backup BEFORE disabling any physical output so crashes can always recover.
-    if (!write_physical_backup(backup_path, physical)) {
+    // Persist backup BEFORE disabling any physical output so crashes can always recover,
+    // without clobbering an existing non-empty backup on re-entry.
+    if (!preserve_or_write_physical_backup(backup_path, physical)) {
       BOOST_LOG(error) << "kscreen_manager: aborting device_only mode because physical backup write failed";
       return false;
     }
@@ -334,11 +395,11 @@ namespace platf::kscreen {
     }
     const auto &entry = doc[key];
     kscreen_output_state_t state;
-    state.x = entry.value("x", 0);
-    state.y = entry.value("y", 0);
-    state.rotation = entry.value("rotation", 1);
-    state.scale = entry.value("scale", 1.0);
-    state.priority = entry.value("priority", 0);
+    state.x = json_int_or(entry, "x", 0);
+    state.y = json_int_or(entry, "y", 0);
+    state.rotation = json_int_or(entry, "rotation", 1);
+    state.scale = json_double_or(entry, "scale", 1.0);
+    state.priority = json_int_or(entry, "priority", 0);
     return state;
   }
 
