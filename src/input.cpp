@@ -1551,6 +1551,26 @@ namespace input {
       pointer_data->contact_area.second,
     };
 
+#ifdef __linux__
+    if (platf::portal_touch_update(pointer_data->touch_port, touch)) {
+      return;
+    }
+    if (pointer_data->touch_port.width > 0 && pointer_data->touch_port.height > 0) {
+      if (touch.eventType == LI_TOUCH_EVENT_DOWN || touch.eventType == LI_TOUCH_EVENT_MOVE) {
+        const float x = static_cast<float>(pointer_data->touch_port.offset_x) + std::clamp(touch.x, 0.0f, 1.0f) * static_cast<float>(pointer_data->touch_port.width);
+        const float y = static_cast<float>(pointer_data->touch_port.offset_y) + std::clamp(touch.y, 0.0f, 1.0f) * static_cast<float>(pointer_data->touch_port.height);
+        platf::abs_mouse(platf_input, pointer_data->touch_port, x, y);
+        if (touch.eventType == LI_TOUCH_EVENT_DOWN) {
+          platf::button_mouse(platf_input, 1, false);
+        }
+        return;
+      }
+      if (touch.eventType == LI_TOUCH_EVENT_UP || touch.eventType == LI_TOUCH_EVENT_CANCEL || touch.eventType == LI_TOUCH_EVENT_CANCEL_ALL) {
+        platf::button_mouse(platf_input, 1, true);
+        return;
+      }
+    }
+#endif
     platf::touch_update(input->client_context.get(), pointer_data->touch_port, touch);
   }
 

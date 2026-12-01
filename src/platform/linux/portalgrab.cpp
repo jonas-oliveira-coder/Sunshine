@@ -17,6 +17,19 @@
 namespace {
   // Portal configuration constants
   constexpr uint32_t SOURCE_TYPE_MONITOR = 1;
+  constexpr uint32_t SOURCE_TYPE_VIRTUAL = 4;
+  std::atomic<int> active_portal_sessions {0};
+
+  struct portal_touch_target_t {
+    GDBusProxy *proxy;
+    std::string session_path;
+    uint32_t stream_id;
+    int width;
+    int height;
+  };
+
+  std::mutex portal_touch_mutex;
+  std::unordered_map<std::string, portal_touch_target_t> portal_touch_targets;
   constexpr uint32_t CURSOR_MODE_EMBEDDED = 2;
 
   constexpr uint32_t PERSIST_FORGET = 0;
@@ -492,6 +505,12 @@ namespace portal {
           return -1;
         }
 
+        if (!use_screencast_only && session_path) {
+          active_session_path = session_path;
+        } else {
+          active_session_path.clear();
+        }
+
         return 0;
       }
 
@@ -590,7 +609,10 @@ namespace portal {
   private:
     GDBusConnection *conn = nullptr;
     GDBusProxy *screencast_proxy = nullptr;
+  public:
     GDBusProxy *remote_desktop_proxy = nullptr;
+    std::string active_session_path;
+  private:
     std::string session_handle;
 
     /**
@@ -698,7 +720,7 @@ namespace portal {
       g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request_token));
       g_variant_builder_add(&builder, "{sv}", "types", g_variant_new_uint32(TYPE_KEYBOARD | TYPE_POINTER | TYPE_TOUCHSCREEN));
       g_variant_builder_add(&builder, "{sv}", "persist_mode", g_variant_new_uint32(PERSIST_UNTIL_REVOKED));
-      if (!restore_token_t::empty()) {
+      if (active_portal_sessions.load() == 0 && !restore_token_t::empty()) {
         g_variant_builder_add(&builder, "{sv}", "restore_token", g_variant_new_string(restore_token_t::get().c_str()));
       }
       g_variant_builder_close(&builder);
@@ -742,12 +764,12 @@ namespace portal {
       g_variant_builder_add(&builder, "o", session_path);
       g_variant_builder_open(&builder, G_VARIANT_TYPE("a{sv}"));
       g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request_token));
-      g_variant_builder_add(&builder, "{sv}", "types", g_variant_new_uint32(SOURCE_TYPE_MONITOR));
+      g_variant_builder_add(&builder, "{sv}", "types", g_variant_new_uint32(SOURCE_TYPE_VIRTUAL));
       g_variant_builder_add(&builder, "{sv}", "cursor_mode", g_variant_new_uint32(CURSOR_MODE_EMBEDDED));
       g_variant_builder_add(&builder, "{sv}", "multiple", g_variant_new_boolean(TRUE));
       if (persist) {
         g_variant_builder_add(&builder, "{sv}", "persist_mode", g_variant_new_uint32(PERSIST_UNTIL_REVOKED));
-        if (!restore_token_t::empty()) {
+        if (active_portal_sessions.load() == 0 && !restore_token_t::empty()) {
           g_variant_builder_add(&builder, "{sv}", "restore_token", g_variant_new_string(restore_token_t::get().c_str()));
         }
       }
@@ -850,10 +872,40 @@ namespace portal {
           continue;
         }
 
-        int out_pos_x;
-        int out_pos_y;
-        result = g_variant_lookup(value, "position", "(ii)", &out_pos_x, &out_pos_y, nullptr);
-        if (!result) {
+        const gchar *mapping_id = nullptr;
+        g_variant_lookup(value, "mapping_id", "s", &mapping_id);
+
+        int out_pos_x = 0;
+        int out_pos_y = 0;
+        bool has_pos = g_variant_lookup(value, "position", "(ii)", &out_pos_x, &out_pos_y, nullptr);
+        std::string resolved_name;
+
+        if (!has_pos || !mapping_id) {
+          // Refresh Wayland monitors so newly created Virtual-* outputs are visible
+          auto current_monitors = wl::monitors();
+          for (const auto &monitor : current_monitors) {
+            if (mapping_id && monitor->name == mapping_id) {
+              out_pos_x = monitor->viewport.offset_x;
+              out_pos_y = monitor->viewport.offset_y;
+              resolved_name = monitor->name;
+              has_pos = true;
+              break;
+            }
+          }
+          if (!has_pos) {
+            for (const auto &monitor : current_monitors) {
+              if (monitor->name.rfind("Virtual-", 0) == 0) {
+                out_pos_x = monitor->viewport.offset_x;
+                out_pos_y = monitor->viewport.offset_y;
+                resolved_name = monitor->name;
+                has_pos = true;
+                break;
+              }
+            }
+          }
+        }
+
+        if (!has_pos) {
           BOOST_LOG(warning) << "[portalgrab] Falling back to position 0x0 for stream with resolution "sv << out_width << "x"sv << out_height << "on pipewire node "sv << out_pipewire_node;
           out_pos_x = 0;
           out_pos_y = 0;
@@ -873,13 +925,16 @@ namespace portal {
           .height = out_height,
           .pos_x = out_pos_x,
           .pos_y = out_pos_y,
+          .monitor_name = resolved_name,
         };
 
         // Try to match the stream to a monitor_name by position/resolution and update stream info
-        for (const auto &monitor : wl_monitors) {
-          if (monitor->viewport.offset_x == out_pos_x && monitor->viewport.offset_y == out_pos_y && monitor->viewport.logical_width == out_width && monitor->viewport.logical_height == out_height) {
-            stream.monitor_name = monitor->name;
-            break;
+        if (stream.monitor_name.empty()) {
+          for (const auto &monitor : wl_monitors) {
+            if (monitor->viewport.offset_x == out_pos_x && monitor->viewport.offset_y == out_pos_y && monitor->viewport.logical_width == out_width && monitor->viewport.logical_height == out_height) {
+              stream.monitor_name = monitor->name;
+              break;
+            }
           }
         }
 
@@ -1122,6 +1177,18 @@ namespace portal {
    */
   class portal_t: public pipewire::pipewire_display_t {
   public:
+    bool session_counted = false;
+    std::string registered_output_name;
+    ~portal_t() override {
+      if (!registered_output_name.empty()) {
+        std::lock_guard lg(portal_touch_mutex);
+        portal_touch_targets.erase(registered_output_name);
+      }
+      if (session_counted) {
+        active_portal_sessions--;
+      }
+    }
+
     int configure_stream(const std::string &display_name, int &out_pipewire_fd, uint32_t &out_pipewire_node, uint64_t &out_pipewire_object_serial [[maybe_unused]]) override {
       // Connect DBus portal session
       if (dbus.init() < 0) {
@@ -1132,6 +1199,8 @@ namespace portal {
         BOOST_LOG(error) << "[portalgrab] Failed to connect to portal. portal_t setup failed.";
         return -1;
       }
+      active_portal_sessions++;
+      session_counted = true;
 
       // Match display_name to a stream from the pipewire_streams vector
       bool use_fallback = true;
@@ -1169,6 +1238,18 @@ namespace portal {
       this->height = stream.height;
       this->logical_width = 0;  // Explicitly mark for pipewire_display_t to try to figure this out.
       this->logical_height = 0;  // Explicitly Mark for pipewire_display_t to try to figure this out.
+
+      if (!dbus.active_session_path.empty() && dbus.remote_desktop_proxy && !this->output_name.empty()) {
+        std::lock_guard lg(portal_touch_mutex);
+        registered_output_name = this->output_name;
+        portal_touch_targets[registered_output_name] = portal_touch_target_t {
+          dbus.remote_desktop_proxy,
+          dbus.active_session_path,
+          stream.pipewire_node,
+          stream.width,
+          stream.height,
+        };
+      }
       // Flag successful setup
       return 0;
     }
@@ -1295,5 +1376,72 @@ namespace platf {
 
     // Return currently active display names
     return display_names;
+  }
+
+  bool portal_touch_update(const touch_port_t &touch_port, const touch_input_t &touch) {
+    if (touch_port.output_name.empty()) {
+      return false;
+    }
+
+    portal_touch_target_t target {};
+    {
+      std::lock_guard lg(portal_touch_mutex);
+      auto it = portal_touch_targets.find(touch_port.output_name);
+      if (it == portal_touch_targets.end() || !it->second.proxy) {
+        return false;
+      }
+      target = it->second;
+    }
+
+    const double px = std::clamp((double) touch.x, 0.0, 1.0) * target.width;
+    const double py = std::clamp((double) touch.y, 0.0, 1.0) * target.height;
+    const auto slot = static_cast<guint>(touch.pointerId);
+
+    if (touch.eventType == LI_TOUCH_EVENT_DOWN) {
+      GVariantBuilder opts;
+      g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
+      g_dbus_proxy_call(
+        target.proxy,
+        "NotifyTouchDown",
+        g_variant_new("(oa{sv}uudd)", target.session_path.c_str(), &opts, (guint) target.stream_id, slot, px, py),
+        G_DBUS_CALL_FLAGS_NONE,
+        -1,
+        nullptr,
+        nullptr,
+        nullptr
+      );
+      return true;
+    }
+    if (touch.eventType == LI_TOUCH_EVENT_MOVE) {
+      GVariantBuilder opts;
+      g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
+      g_dbus_proxy_call(
+        target.proxy,
+        "NotifyTouchMotion",
+        g_variant_new("(oa{sv}uudd)", target.session_path.c_str(), &opts, (guint) target.stream_id, slot, px, py),
+        G_DBUS_CALL_FLAGS_NONE,
+        -1,
+        nullptr,
+        nullptr,
+        nullptr
+      );
+      return true;
+    }
+    if (touch.eventType == LI_TOUCH_EVENT_UP || touch.eventType == LI_TOUCH_EVENT_CANCEL || touch.eventType == LI_TOUCH_EVENT_HOVER_LEAVE) {
+      GVariantBuilder opts;
+      g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
+      g_dbus_proxy_call(
+        target.proxy,
+        "NotifyTouchUp",
+        g_variant_new("(oa{sv}u)", target.session_path.c_str(), &opts, slot),
+        G_DBUS_CALL_FLAGS_NONE,
+        -1,
+        nullptr,
+        nullptr,
+        nullptr
+      );
+      return true;
+    }
+    return true;
   }
 }  // namespace platf

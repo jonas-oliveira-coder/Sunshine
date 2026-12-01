@@ -398,32 +398,57 @@ namespace kwin {
      * @return 0 on success, -1 on failure. On success, node_id and
      *         output width/height/x/y are populated.
      */
-    int start(const std::string_view &output_name) {
-      // Try find correct output by name
-      if (outputs.empty()) {
-        BOOST_LOG(error) << "[kwingrab] no wl_output found"sv;
-        return -1;
-      }
-      struct wl_output *output = nullptr;
-      if (!output_name.empty()) {
+    int start(const std::string_view &output_name, int target_width = 0, int target_height = 0) {
+      // Request a virtual output stream at the client's native resolution
+      if (kde_screencast_v1_) {
+        static std::atomic<int> virtual_counter {0};
+        const int w = target_width > 0 ? target_width : 1920;
+        const int h = target_height > 0 ? target_height : 1080;
+        std::string vname = "Sunshine-Virtual-" + std::to_string(++virtual_counter);
+        kde_screencast_stream_v1_ = zkde_screencast_unstable_v1_stream_virtual_output(
+          kde_screencast_v1_,
+          vname.c_str(),
+          w,
+          h,
+          wl_fixed_from_double(1.0),
+          ZKDE_SCREENCAST_UNSTABLE_V1_POINTER_EMBEDDED
+        );
+        zkde_screencast_stream_unstable_v1_add_listener(kde_screencast_stream_v1_, &stream_listener, this);
+
+        if (wait_for_stream() < 0) {
+          return -1;
+        }
+        if (stream_failed) {
+          BOOST_LOG(error) << "[kwingrab] stream_virtual_output failed: "sv << stream_error_msg;
+          return -1;
+        }
+
+        // Roundtrip so KWin's newly created wl_output & xdg_output are populated
+        wl_display_roundtrip(wl_display);
+        wl_display_roundtrip(wl_display);
+
         for (auto const &[output_, params_] : outputs) {
-          if (params_->name == output_name) {
-            output = output_;
+          if (params_->name.find(vname) != std::string::npos) {
             out_params = params_;
+            break;
           }
         }
-      }
-      // Fall back to first element from the map in case of error
-      if (!output || !out_params) {
-        const auto output_ = outputs.begin();
-        output = output_->first;
-        out_params = output_->second;
-      }
-
-      // Request a stream for the chosen output with embedded cursor
-      if (kde_screencast_v1_) {
-        kde_screencast_stream_v1_ = zkde_screencast_unstable_v1_stream_output(kde_screencast_v1_, output, ZKDE_SCREENCAST_UNSTABLE_V1_POINTER_EMBEDDED);
-        zkde_screencast_stream_unstable_v1_add_listener(kde_screencast_stream_v1_, &stream_listener, this);
+        if (!out_params) {
+          for (auto const &[output_, params_] : outputs) {
+            if (params_->name.rfind("Virtual-", 0) == 0 && params_->width == w && params_->height == h) {
+              out_params = params_;
+              break;
+            }
+          }
+        }
+        if (!out_params) {
+          out_params = std::make_shared<output_parameter_t>();
+          out_params->name = vname;
+          out_params->width = w;
+          out_params->height = h;
+          out_params->pos_x = 0;
+          out_params->pos_y = 0;
+        }
       } else {
         // No screencast protocol found. Output an error based on newly initialized permission file.
         if (screencast_permission_helper_t::is_newly_initialized()) {
@@ -434,15 +459,6 @@ namespace kwin {
           BOOST_LOG(error) << "[kwingrab] zkde_screencast_unstable_v1 not found in registry. Check permission desktop file "sv
                               "for sunshine binary or set KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 to fully disable permission checks."sv;
         }
-        return -1;
-      }
-
-      if (wait_for_stream() < 0) {
-        return -1;
-      }
-
-      if (stream_failed) {
-        BOOST_LOG(error) << "[kwingrab] stream_output failed: "sv << stream_error_msg;
         return -1;
       }
       // Check for valid node_id and/or object serial values here, stream_ready is just an internal flag
@@ -675,12 +691,15 @@ namespace kwin {
    */
   class kwin_t: public pipewire::pipewire_display_t {
   public:
+    int target_width = 0;
+    int target_height = 0;
+
     int configure_stream(const std::string &display_name, int &out_pipewire_fd, uint32_t &out_pipewire_node, uint64_t &out_pipewire_objectserial) override {
       screencast = std::make_unique<screencast_t>();
       if (screencast->init(true) < 0) {
         return -1;
       }
-      if (screencast->start(display_name) < 0) {
+      if (screencast->start(display_name, target_width, target_height) < 0) {
         return -1;
       }
       if (screencast->out_params) {
@@ -722,6 +741,8 @@ namespace platf {
     }
 
     auto display = std::make_shared<kwin::kwin_t>();
+    display->target_width = config.width;
+    display->target_height = config.height;
     if (display->init(hwdevice_type, display_name, config)) {
       return nullptr;
     }

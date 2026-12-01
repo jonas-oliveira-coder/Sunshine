@@ -92,6 +92,7 @@ namespace rtsp_stream {
 
     bool host_audio;  ///< Whether host audio should be played locally.
     std::string unique_id;  ///< Moonlight client unique identifier for this launch request.
+    std::string client_addr;  ///< Client IP address for matching RTSP connections.
     int width;  ///< Frame or display width in pixels.
     int height;  ///< Frame or display height in pixels.
     int fps;  ///< Requested video frame rate.

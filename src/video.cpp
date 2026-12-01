@@ -3186,7 +3186,8 @@ namespace video {
       shutdown_event->raise(true);
     });
 
-    auto ref = capture_groups<capture_thread_async_ctx_t, start_capture_async, end_capture_async>().ref(&encoder);
+    const encoder_t *group_key = channel_data ? reinterpret_cast<const encoder_t *>(channel_data) : &encoder;
+    auto ref = capture_groups<capture_thread_async_ctx_t, start_capture_async, end_capture_async>().ref(group_key);
     if (!ref) {
       return;
     }
@@ -3277,7 +3278,8 @@ namespace video {
     config = resolve_dynamic_range(*encoder, config);
 
     idr_events->raise(true);
-    if (encoder->flags & PARALLEL_ENCODING) {
+    // Always run independent capture per session so each client gets its own virtual monitor
+    if (true) {
       capture_async(std::move(mail), config, *encoder, channel_data);
     } else {
       safe::signal_t join_event;

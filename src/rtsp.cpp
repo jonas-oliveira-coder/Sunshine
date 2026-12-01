@@ -522,7 +522,22 @@ namespace rtsp_stream {
 
       auto socket = std::move(next_socket);
 
-      auto launch_session {launch_event.view(0s)};
+      std::shared_ptr<launch_session_t> launch_session;
+      {
+        boost::system::error_code addr_ec;
+        auto remote_ep = socket->sock.remote_endpoint(addr_ec);
+        auto remote_addr = addr_ec ? std::string {} : remote_ep.address().to_string();
+        std::lock_guard lg(_pending_mutex);
+        for (auto it = _pending_sessions.rbegin(); it != _pending_sessions.rend(); ++it) {
+          if ((*it)->client_addr == remote_addr) {
+            launch_session = *it;
+            break;
+          }
+        }
+        if (!launch_session && !_pending_sessions.empty()) {
+          launch_session = _pending_sessions.back();
+        }
+      }
       if (launch_session) {
         // Associate the current RTSP session with this socket and start reading
         socket->session = launch_session;
@@ -562,42 +577,41 @@ namespace rtsp_stream {
      * @param launch_session Streaming session information.
      */
     void session_raise(std::shared_ptr<launch_session_t> launch_session) {
-      // If a launch event is still pending, don't overwrite it.
-      if (launch_event.view(0s)) {
-        return;
+      auto session_id = launch_session->id;
+      {
+        std::lock_guard lg(_pending_mutex);
+        _pending_sessions.push_back(std::move(launch_session));
       }
 
-      // Raise the new launch session to prepare for the RTSP handshake
-      launch_event.raise(std::move(launch_session));
-
       // Arm the timer to expire this launch session if the client times out
-      raised_timer.expires_after(config::stream.ping_timeout);
-      raised_timer.async_wait([this](const boost::system::error_code &ec) {
+      auto timer = std::make_shared<boost::asio::steady_timer>(io_context, config::stream.ping_timeout);
+      timer->async_wait([this, session_id, timer](const boost::system::error_code &ec) {
         if (!ec) {
-          auto discarded = launch_event.pop(0s);
-          if (discarded) {
-            BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
+          std::lock_guard lg(_pending_mutex);
+          for (auto it = _pending_sessions.begin(); it != _pending_sessions.end(); ++it) {
+            if ((*it)->id == session_id) {
+              BOOST_LOG(debug) << "Event timeout: "sv << (*it)->unique_id;
+              _pending_sessions.erase(it);
+              break;
+            }
           }
         }
       });
     }
 
     /**
-     * @brief Clear state for the oldest launch session.
+     * @brief Clear state for the specified launch session.
      * @param launch_session_id The ID of the session to clear.
      */
     void session_clear(uint32_t launch_session_id) {
-      // We currently only support a single pending RTSP session,
-      // so the ID should always match the one for that session.
-      auto launch_session = launch_event.view(0s);
-      if (launch_session) {
-        if (launch_session->id != launch_session_id) {
-          BOOST_LOG(error) << "Attempted to clear unexpected session: "sv << launch_session_id << " vs "sv << launch_session->id;
-        } else {
-          raised_timer.cancel();
-          launch_event.pop();
+      std::lock_guard lg(_pending_mutex);
+      for (auto it = _pending_sessions.begin(); it != _pending_sessions.end(); ++it) {
+        if ((*it)->id == launch_session_id) {
+          _pending_sessions.erase(it);
+          return;
         }
       }
+      BOOST_LOG(debug) << "Session already cleared or not found: "sv << launch_session_id;
     }
 
     /**
@@ -610,6 +624,8 @@ namespace rtsp_stream {
     }
 
     safe::event_t<std::shared_ptr<launch_session_t>> launch_event;  ///< Launch event.
+    std::mutex _pending_mutex;
+    std::deque<std::shared_ptr<launch_session_t>> _pending_sessions;
 
     /**
      * @brief Clear launch sessions.

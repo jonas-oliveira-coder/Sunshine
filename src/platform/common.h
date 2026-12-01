@@ -1302,6 +1302,9 @@ namespace platf {
    * @param touch The touch event.
    */
   void touch_update(client_input_t *input, const touch_port_t &touch_port, const touch_input_t &touch);
+#ifdef __linux__
+  bool portal_touch_update(const touch_port_t &touch_port, const touch_input_t &touch);
+#endif
 
   /**
    * @brief Send a pen event to the OS.
