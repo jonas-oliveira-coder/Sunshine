@@ -186,9 +186,13 @@ namespace platf::adb {
       }
 
       int status = 0;
-      while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+      pid_t waited = -1;
+      while ((waited = ::waitpid(pid, &status, 0)) < 0 && errno == EINTR) {}
+      if (waited < 0 && errno == ECHILD) {
+        return !timed_out_or_stopped;
+      }
 
-      return !timed_out_or_stopped && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+      return !timed_out_or_stopped && waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     }
 
     std::string parse_first_ready_device(const std::string &devices_output) {

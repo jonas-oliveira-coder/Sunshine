@@ -154,6 +154,10 @@ namespace platf::kscreen {
           if (errno == EINTR) {
             continue;
           }
+          if (errno == ECHILD) {
+            // SIGCHLD may be ignored/auto-reaped by the daemon; pipe EOF already completed.
+            return 0;
+          }
           BOOST_LOG(error) << "kscreen_manager: waitpid() failed: " << std::strerror(errno);
           return -1;
         }
