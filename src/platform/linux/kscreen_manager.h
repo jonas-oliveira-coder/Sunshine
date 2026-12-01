@@ -1,0 +1,102 @@
+/**
+ * @file src/platform/linux/kscreen_manager.h
+ * @brief KDE Plasma KScreen display topology manager, physical failsafe backup, and layout memory.
+ */
+#pragma once
+
+// standard includes
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace platf::kscreen {
+
+  /**
+   * @brief Persisted geometry and configuration state for a KScreen output.
+   */
+  struct kscreen_output_state_t {
+    int x = 0;
+    int y = 0;
+    int rotation = 1;
+    double scale = 1.0;
+    int priority = 0;
+  };
+
+  /**
+   * @brief Parsed output entry from `kscreen-doctor -j`.
+   */
+  struct kscreen_output_info_t {
+    std::string name;
+    bool connected = false;
+    bool enabled = false;
+    kscreen_output_state_t state;
+  };
+
+  /**
+   * @brief Compute a deterministic virtual output name (`"Sunshine-" + 8 hex chars`) for a client unique_id.
+   */
+  std::string virtual_output_name_for_client(std::string_view unique_id);
+
+  /**
+   * @brief Parse the JSON output of `kscreen-doctor -j`.
+   */
+  std::vector<kscreen_output_info_t> parse_kscreen_doctor_json(std::string_view json_str);
+
+  /**
+   * @brief Filter connected, enabled physical outputs (excluding the virtual output and any Sunshine-* output).
+   */
+  std::vector<std::string> filter_physical_enabled_outputs(
+    const std::vector<kscreen_output_info_t> &outputs,
+    std::string_view virtual_output_name
+  );
+
+  /**
+   * @brief Find the state of a named output in parsed `kscreen-doctor -j` results.
+   */
+  std::optional<kscreen_output_state_t> find_output_state(
+    const std::vector<kscreen_output_info_t> &outputs,
+    std::string_view output_name
+  );
+
+  /**
+   * @brief Atomically write the list of physical output names to a backup JSON file.
+   */
+  bool write_physical_backup(const std::filesystem::path &backup_path, const std::vector<std::string> &outputs);
+
+  /**
+   * @brief Read the list of physical output names from a backup JSON file.
+   */
+  std::vector<std::string> read_physical_backup(const std::filesystem::path &backup_path);
+
+  /**
+   * @brief Back up currently enabled physical outputs, set virtual output as primary, and disable physical outputs.
+   */
+  bool enable_device_only_mode(const std::string &virtual_output_name, const std::filesystem::path &backup_path);
+
+  /**
+   * @brief Re-enable physical outputs from the backup file (if present) and remove the backup file on success.
+   */
+  bool restore_physical_outputs(const std::filesystem::path &backup_path);
+
+  /**
+   * @brief Save the extended virtual display layout for a client unique_id.
+   * @note Must only be called for `extend_virtual` sessions, never `device_only`.
+   */
+  void save_extended_layout(
+    std::string_view unique_id,
+    const std::string &output_name,
+    const std::filesystem::path &layouts_path,
+    const kscreen_output_state_t &state
+  );
+
+  /**
+   * @brief Load a previously saved extended virtual display layout for a client unique_id.
+   */
+  std::optional<kscreen_output_state_t> load_extended_layout(
+    std::string_view unique_id,
+    const std::filesystem::path &layouts_path
+  );
+
+}  // namespace platf::kscreen

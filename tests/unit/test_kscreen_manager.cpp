@@ -1,0 +1,103 @@
+/**
+ * @file tests/unit/test_kscreen_manager.cpp
+ * @brief Unit tests for KDE KScreen manager, physical backup failsafe, and layout memory.
+ */
+
+#include "../tests_common.h"
+
+#ifdef __linux__
+
+  #include "src/platform/linux/kscreen_manager.h"
+
+  #include <filesystem>
+
+TEST(KScreenManagerTest, DeterministicNameAndIsolatedLayoutPersistence) {
+  auto name1 = platf::kscreen::virtual_output_name_for_client("client-abc");
+  auto name2 = platf::kscreen::virtual_output_name_for_client("client-abc");
+  EXPECT_EQ(name1, name2);
+  EXPECT_TRUE(name1.starts_with("Sunshine-"));
+  EXPECT_EQ(name1.size(), std::string("Sunshine-").size() + 8);
+
+  auto name_other = platf::kscreen::virtual_output_name_for_client("client-xyz");
+  EXPECT_NE(name1, name_other);
+
+  auto tmp = std::filesystem::temp_directory_path() / "test_layouts.json";
+  std::filesystem::remove(tmp);
+
+  platf::kscreen::kscreen_output_state_t st {1920, 0, 1, 1.0, 2};
+  platf::kscreen::save_extended_layout("client-abc", name1, tmp, st);
+
+  auto loaded = platf::kscreen::load_extended_layout("client-abc", tmp);
+  ASSERT_TRUE(loaded.has_value());
+  EXPECT_EQ(loaded->x, 1920);
+  EXPECT_EQ(loaded->y, 0);
+  EXPECT_EQ(loaded->rotation, 1);
+  EXPECT_DOUBLE_EQ(loaded->scale, 1.0);
+  EXPECT_EQ(loaded->priority, 2);
+
+  // Another client should not see client-abc's layout
+  EXPECT_FALSE(platf::kscreen::load_extended_layout("client-xyz", tmp).has_value());
+
+  std::filesystem::remove(tmp);
+}
+
+TEST(KScreenManagerTest, BackupFileRoundTripForCrashRecovery) {
+  auto backup = std::filesystem::temp_directory_path() / "test_backup.json";
+  std::filesystem::remove(backup);
+
+  ASSERT_TRUE(platf::kscreen::write_physical_backup(backup, {"eDP-1", "HDMI-A-1"}));
+  auto outputs = platf::kscreen::read_physical_backup(backup);
+  ASSERT_EQ(outputs.size(), 2u);
+  EXPECT_EQ(outputs[0], "eDP-1");
+  EXPECT_EQ(outputs[1], "HDMI-A-1");
+
+  std::filesystem::remove(backup);
+}
+
+TEST(KScreenManagerTest, ParsesKScreenDoctorJsonAndFiltersPhysicalOutputs) {
+  constexpr const char *sample_json = R"({
+    "outputs": [
+      {
+        "name": "eDP-1",
+        "connected": true,
+        "enabled": true,
+        "pos": { "x": 0, "y": 0 },
+        "rotation": 1,
+        "scale": 1.25,
+        "priority": 1
+      },
+      {
+        "name": "HDMI-A-1",
+        "connected": true,
+        "enabled": false,
+        "pos": { "x": 0, "y": 0 },
+        "rotation": 1,
+        "scale": 1.0,
+        "priority": 0
+      },
+      {
+        "name": "Sunshine-1234abcd",
+        "connected": true,
+        "enabled": true,
+        "pos": { "x": 1920, "y": 0 },
+        "rotation": 1,
+        "scale": 1.0,
+        "priority": 2
+      }
+    ]
+  })";
+
+  auto parsed = platf::kscreen::parse_kscreen_doctor_json(sample_json);
+  ASSERT_EQ(parsed.size(), 3u);
+
+  auto phys = platf::kscreen::filter_physical_enabled_outputs(parsed, "Sunshine-1234abcd");
+  ASSERT_EQ(phys.size(), 1u);
+  EXPECT_EQ(phys[0], "eDP-1");
+
+  auto vstate = platf::kscreen::find_output_state(parsed, "Sunshine-1234abcd");
+  ASSERT_TRUE(vstate.has_value());
+  EXPECT_EQ(vstate->x, 1920);
+  EXPECT_EQ(vstate->priority, 2);
+}
+
+#endif

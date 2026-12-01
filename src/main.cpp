@@ -20,6 +20,7 @@
 #ifdef __linux__
   #include "platform/common.h"
   #include "platform/linux/graphics.h"
+  #include "platform/linux/kscreen_manager.h"
   #include "platform/linux/misc.h"
 
   #include <sys/auxv.h>
@@ -291,6 +292,11 @@ int main(int argc, char *argv[]) {
   // Adding guard here first as it also performs recovery after crash,
   // otherwise people could theoretically end up without display output.
   // It also should be destroyed before forced shutdown to expedite the cleanup.
+#ifdef __linux__
+  if (!platf::kscreen::restore_physical_outputs(platf::appdata() / "active_physical_backup.json")) {
+    BOOST_LOG(warning) << "Failed to restore physical outputs from KScreen backup on startup"sv;
+  }
+#endif
   auto display_device_deinit_guard = display_device::init(platf::appdata() / "display_device.state", config::video);
   if (!display_device_deinit_guard) {
     BOOST_LOG(error) << "Display device session failed to initialize"sv;
