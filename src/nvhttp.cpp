@@ -484,6 +484,34 @@ namespace nvhttp {
       {"device_only"sv, rtsp_stream::display_mode_e::device_only},
       {"join_session"sv, rtsp_stream::display_mode_e::join_session},
     }};
+
+    void append_active_sessions_xml(pt::ptree &tree, const std::vector<rtsp_stream::active_session_info_t> &sessions) {
+      pt::ptree active_sessions_node;
+      for (const auto &session_info : sessions) {
+        pt::ptree session_node;
+        session_node.put("<xmlattr>.id", session_info.id);
+        session_node.put("<xmlattr>.clientName", session_info.client_name);
+        session_node.put("<xmlattr>.displayMode", display_mode_to_string(session_info.display_mode));
+        session_node.put("<xmlattr>.outputName", session_info.output_name);
+        active_sessions_node.add_child("Session", session_node);
+      }
+      tree.add_child("root.ActiveSessions", active_sessions_node);
+    }
+
+    bool validate_join_target(
+      const rtsp_stream::launch_session_t &launch_session,
+      pt::ptree &tree,
+      const std::string &session_field
+    ) {
+      if (launch_session.display_mode == rtsp_stream::display_mode_e::join_session &&
+          (launch_session.target_session_id == 0 || !rtsp_stream::has_active_session(launch_session.target_session_id))) {
+        tree.put("root.<xmlattr>.status_code", 404);
+        tree.put("root.<xmlattr>.status_message", "Target session not found");
+        tree.put(session_field, 0);
+        return false;
+      }
+      return true;
+    }
   }  // namespace
 
   rtsp_stream::display_mode_e parse_display_mode(std::string_view mode) {
@@ -1343,16 +1371,7 @@ namespace nvhttp {
     tree.put("root.currentgame", 0);
     tree.put("root.state", current_appid > 0 ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
 
-    pt::ptree active_sessions_node;
-    for (const auto &session_info : rtsp_stream::active_sessions()) {
-      pt::ptree session_node;
-      session_node.put("<xmlattr>.id", session_info.id);
-      session_node.put("<xmlattr>.clientName", session_info.client_name);
-      session_node.put("<xmlattr>.displayMode", display_mode_to_string(session_info.display_mode));
-      session_node.put("<xmlattr>.outputName", session_info.output_name);
-      active_sessions_node.add_child("Session", session_node);
-    }
-    tree.add_child("root.ActiveSessions", active_sessions_node);
+    append_active_sessions_xml(tree, rtsp_stream::active_sessions());
 
     std::ostringstream data;
 
@@ -1458,12 +1477,7 @@ namespace nvhttp {
     auto launch_session = make_launch_session(host_audio, args);
     launch_session->client_addr = request->remote_endpoint().address().to_string();
 
-    if (launch_session->display_mode == rtsp_stream::display_mode_e::join_session &&
-        (launch_session->target_session_id == 0 || !rtsp_stream::has_active_session(launch_session->target_session_id))) {
-      tree.put("root.<xmlattr>.status_code", 404);
-      tree.put("root.<xmlattr>.status_message", "Target session not found");
-      tree.put("root.gamesession", 0);
-
+    if (!validate_join_target(*launch_session, tree, "root.gamesession")) {
       return;
     }
 
@@ -1583,12 +1597,7 @@ namespace nvhttp {
     const auto launch_session = make_launch_session(host_audio, args);
     launch_session->client_addr = request->remote_endpoint().address().to_string();
 
-    if (launch_session->display_mode == rtsp_stream::display_mode_e::join_session &&
-        (launch_session->target_session_id == 0 || !rtsp_stream::has_active_session(launch_session->target_session_id))) {
-      tree.put("root.<xmlattr>.status_code", 404);
-      tree.put("root.<xmlattr>.status_message", "Target session not found");
-      tree.put("root.resume", 0);
-
+    if (!validate_join_target(*launch_session, tree, "root.resume")) {
       return;
     }
 
@@ -1992,6 +2001,37 @@ namespace nvhttp {
 
     void reload_client_state() {
       load_state();
+    }
+
+    std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session(
+      bool host_audio,
+      const SimpleWeb::CaseInsensitiveMultimap &args
+    ) {
+      return nvhttp::make_launch_session(host_audio, args);
+    }
+
+    std::string serialize_active_sessions_xml(const std::vector<rtsp_stream::active_session_info_t> &sessions) {
+      pt::ptree tree;
+      append_active_sessions_xml(tree, sessions);
+      std::ostringstream data;
+      pt::write_xml(data, tree);
+      return data.str();
+    }
+
+    bool validate_join_target_or_404(
+      const rtsp_stream::launch_session_t &launch_session,
+      int &status_code,
+      std::string &status_message
+    ) {
+      pt::ptree tree;
+      if (!validate_join_target(launch_session, tree, "root.gamesession")) {
+        status_code = tree.get<int>("root.<xmlattr>.status_code");
+        status_message = tree.get<std::string>("root.<xmlattr>.status_message");
+        return false;
+      }
+      status_code = 200;
+      status_message.clear();
+      return true;
     }
   }  // namespace test_support
 #endif

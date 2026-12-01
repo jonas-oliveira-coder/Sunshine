@@ -3190,9 +3190,14 @@ namespace video {
 
     const encoder_t *group_key = channel_data ? reinterpret_cast<const encoder_t *>(channel_data) : &encoder;
     if (channel_data && stream::session::display_mode(*channel_data) == rtsp_stream::display_mode_e::join_session) {
-      if (auto *target_key = rtsp_stream::find_session_group_key(stream::session::target_session_id(*channel_data))) {
-        group_key = reinterpret_cast<const encoder_t *>(target_key);
+      auto *target_key = rtsp_stream::find_session_group_key(stream::session::target_session_id(*channel_data));
+      if (!target_key) {
+        BOOST_LOG(error) << "Failed to join target session ["sv
+                         << stream::session::target_session_id(*channel_data)
+                         << "]: target session is no longer active"sv;
+        return;
       }
+      group_key = reinterpret_cast<const encoder_t *>(target_key);
     }
     auto ref = capture_groups<capture_thread_async_ctx_t, start_capture_async, end_capture_async>().ref(group_key);
     if (!ref) {

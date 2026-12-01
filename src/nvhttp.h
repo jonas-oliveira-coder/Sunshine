@@ -478,6 +478,28 @@ namespace nvhttp {
      * @brief Reload paired-client authorization state from the configured state file.
      */
     void reload_client_state();
+
+    /**
+     * @brief Construct a launch session from query arguments for unit testing.
+     */
+    std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session(
+      bool host_audio,
+      const SimpleWeb::CaseInsensitiveMultimap &args
+    );
+
+    /**
+     * @brief Serialize active sessions into the `/serverinfo` XML `<ActiveSessions>` fragment.
+     */
+    std::string serialize_active_sessions_xml(const std::vector<rtsp_stream::active_session_info_t> &sessions);
+
+    /**
+     * @brief Validate join_session target existence, returning false and 404 details if missing.
+     */
+    bool validate_join_target_or_404(
+      const rtsp_stream::launch_session_t &launch_session,
+      int &status_code,
+      std::string &status_message
+    );
   }  // namespace test_support
 #endif
 }  // namespace nvhttp

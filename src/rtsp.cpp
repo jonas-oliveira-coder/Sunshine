@@ -668,6 +668,10 @@ namespace rtsp_stream {
       for (int depth = 0; depth < 8; ++depth) {
         stream::session_t *found = nullptr;
         for (const auto &slot : *_session_slots) {
+          const auto st = stream::session::state(*slot);
+          if (st == stream::session::state_e::STOPPING || st == stream::session::state_e::STOPPED) {
+            continue;
+          }
           if (stream::session::launch_session_id(*slot) == current_id) {
             found = slot.get();
             break;
@@ -681,7 +685,7 @@ namespace rtsp_stream {
         }
         const auto next_id = stream::session::target_session_id(*found);
         if (next_id == 0 || next_id == current_id) {
-          return found;
+          return nullptr;
         }
         current_id = next_id;
       }
