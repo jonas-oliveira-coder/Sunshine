@@ -1,4 +1,4 @@
-name: Build Linux (Fork)
+name: Build Fedora (Fork)
 
 on:
   push:
@@ -7,28 +7,21 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-linux:
-    runs-on: ubuntu-22.04
+  build-fedora:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
     steps:
+      - name: Install base tools in Fedora container
+        run: |
+          dnf install -y git sudo ca-certificates findutils which procps-ng
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Setup Dependencies Linux
-        run: |
-          sudo add-apt-repository universe
-          sudo apt-get install -y \
-            libdrm-dev \
-            libfuse2 \
-            libgl-dev \
-            libwayland-dev \
-            libx11-xcb-dev \
-            libxcb-dri3-dev \
-            libxfixes-dev \
-            libxtst-dev
-
-      - name: Build Sunshine & Tests
+      - name: Build Sunshine & Fedora RPM
         env:
           BRANCH: ${{ github.ref_name }}
           BUILD_VERSION: "0.0.0-fork"
@@ -37,16 +30,16 @@ jobs:
           chmod +x ./scripts/linux_build.sh
           ./scripts/linux_build.sh \
             --publisher-name="jonas-oliveira-coder" \
-            --skip-cleanup \
-            --skip-package \
-            --ubuntu-test-repo
+            --skip-cleanup
 
       - name: Run Unit Tests
         run: |
           ./build/tests/test_sunshine --gtest_filter="NvHttpDisplayModeTest.*:KScreenManagerTest.*:WaylandTransformTest.*:TouchTransformTest.*:UsbTunnelTest.*"
 
-      - name: Upload Sunshine Binary Artifact
+      - name: Upload Fedora RPM & Binary Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: sunshine-linux-x86_64
-          path: build/sunshine
+          name: sunshine-fedora-x86_64
+          path: |
+            build/*.rpm
+            build/sunshine
