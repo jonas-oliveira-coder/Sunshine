@@ -678,10 +678,27 @@ namespace rtsp_stream {
           }
         }
         if (!found) {
+          // If the original host session is stopping/stopped, check if any live joiner
+          // already resolved to that host's capture group so new joiners can attach.
+          for (const auto &slot : *_session_slots) {
+            const auto st = stream::session::state(*slot);
+            if (st == stream::session::state_e::STOPPING || st == stream::session::state_e::STOPPED) {
+              continue;
+            }
+            if (stream::session::display_mode(*slot) == display_mode_e::join_session &&
+                stream::session::target_session_id(*slot) == current_id) {
+              if (const void *key = stream::session::capture_group_key(*slot)) {
+                return reinterpret_cast<stream::session_t *>(const_cast<void *>(key));
+              }
+            }
+          }
           return nullptr;
         }
         if (stream::session::display_mode(*found) != display_mode_e::join_session) {
           return found;
+        }
+        if (const void *key = stream::session::capture_group_key(*found)) {
+          return reinterpret_cast<stream::session_t *>(const_cast<void *>(key));
         }
         const auto next_id = stream::session::target_session_id(*found);
         if (next_id == 0 || next_id == current_id) {

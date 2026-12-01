@@ -1594,14 +1594,20 @@ namespace input {
       return;
     }
 
+    const auto [rotated_x, rotated_y] = apply_touch_rotation(
+      pointer_data->coords.first,
+      pointer_data->coords.second,
+      pointer_data->touch_port.rotation_degrees
+    );
+
     platf::pen_input_t pen {
       packet->eventType,
       packet->toolType,
       packet->penButtons,
       packet->tilt,
       pointer_data->rotation,
-      pointer_data->coords.first,
-      pointer_data->coords.second,
+      rotated_x,
+      rotated_y,
       from_clamped_netfloat(packet->pressureOrDistance, 0.0f, 1.0f),
       pointer_data->contact_area.first,
       pointer_data->contact_area.second,

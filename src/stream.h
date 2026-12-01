@@ -119,5 +119,13 @@ namespace stream {
      * @brief Update the active compositor output name for a stream session.
      */
     void set_output_name(session_t &session, std::string_view name);
+    /**
+     * @brief Return the resolved capture group key for a stream session.
+     */
+    const void *capture_group_key(const session_t &session);
+    /**
+     * @brief Store the resolved capture group key for a stream session.
+     */
+    void set_capture_group_key(session_t &session, const void *key);
   }  // namespace session
 }  // namespace stream

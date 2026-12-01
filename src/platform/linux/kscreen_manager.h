@@ -89,6 +89,68 @@ namespace platf::kscreen {
   bool restore_physical_outputs(const std::filesystem::path &backup_path);
 
   /**
+   * @brief Acquire a reference-counted lease for an active device_only session.
+   */
+  void acquire_device_only_session();
+
+  /**
+   * @brief Release a reference-counted lease for an active device_only session,
+   * restoring physical outputs only when the last lease is released.
+   */
+  bool release_device_only_session(const std::filesystem::path &backup_path);
+
+  /**
+   * @brief Return the current number of active device_only session leases (for testing/diagnostics).
+   */
+  int active_device_only_sessions();
+
+  /**
+   * @brief RAII guard that holds a device_only session lease for its lifetime.
+   */
+  class device_only_guard_t {
+  public:
+    explicit device_only_guard_t(std::filesystem::path backup_path):
+        _backup_path(std::move(backup_path)),
+        _active(true) {
+      acquire_device_only_session();
+    }
+
+    ~device_only_guard_t() {
+      release();
+    }
+
+    device_only_guard_t(const device_only_guard_t &) = delete;
+    device_only_guard_t &operator=(const device_only_guard_t &) = delete;
+
+    device_only_guard_t(device_only_guard_t &&other) noexcept:
+        _backup_path(std::move(other._backup_path)),
+        _active(other._active) {
+      other._active = false;
+    }
+
+    device_only_guard_t &operator=(device_only_guard_t &&other) noexcept {
+      if (this != &other) {
+        release();
+        _backup_path = std::move(other._backup_path);
+        _active = other._active;
+        other._active = false;
+      }
+      return *this;
+    }
+
+    void release() {
+      if (_active) {
+        _active = false;
+        release_device_only_session(_backup_path);
+      }
+    }
+
+  private:
+    std::filesystem::path _backup_path;
+    bool _active = false;
+  };
+
+  /**
    * @brief Query current KScreen outputs by running `kscreen-doctor -j`.
    */
   std::vector<kscreen_output_info_t> query_kscreen_outputs();

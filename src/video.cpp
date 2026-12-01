@@ -40,6 +40,10 @@ extern "C" {
 #include "video.h"
 #include "video_capture_groups.h"
 
+#ifdef __linux__
+  #include "platform/linux/kscreen_manager.h"
+#endif
+
 #ifdef _WIN32
 extern "C" {
   #include <libavutil/hwcontext_d3d11va.h>
@@ -1805,7 +1809,15 @@ namespace video {
       return;
     }
     capture_ctxs.emplace_back(std::move(*initial_capture_ctx));
+    const auto initial_config = capture_ctxs.front().config;
     const auto &encoder = *capture_ctxs.front().encoder_p;
+
+#ifdef __linux__
+    std::optional<platf::kscreen::device_only_guard_t> device_only_guard;
+    if (initial_config.display_mode == rtsp_stream::display_mode_e::device_only) {
+      device_only_guard.emplace(platf::appdata() / "active_physical_backup.json");
+    }
+#endif
 
     // Get all the monitor names now, rather than at boot, to
     // get the most up-to-date list available monitors
@@ -2007,7 +2019,14 @@ namespace video {
               capture_display_switches().poll(switch_display_event).apply(display_p, display_names.size(), applied_display_generation);
 
               // reset_display() will sleep between retries
-              reset_display(disp, encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
+              auto reinit_config = capture_ctxs.front().config;
+              if (reinit_config.display_mode == rtsp_stream::display_mode_e::join_session) {
+                reinit_config.display_mode = initial_config.display_mode;
+                reinit_config.unique_id = initial_config.unique_id;
+                reinit_config.width = initial_config.width;
+                reinit_config.height = initial_config.height;
+              }
+              reset_display(disp, encoder.platform_formats->dev_type, display_names[display_p], reinit_config);
               if (disp) {
                 break;
               }
@@ -3199,6 +3218,9 @@ namespace video {
         return;
       }
       group_key = reinterpret_cast<const encoder_t *>(target_key);
+    }
+    if (channel_data) {
+      stream::session::set_capture_group_key(*channel_data, group_key);
     }
     auto ref = capture_groups<capture_thread_async_ctx_t, start_capture_async, end_capture_async>().ref(group_key);
     if (!ref) {

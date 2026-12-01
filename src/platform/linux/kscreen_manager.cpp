@@ -4,16 +4,22 @@
  */
 
 // standard includes
+#include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <poll.h>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -28,20 +34,32 @@ namespace platf::kscreen {
 
   namespace {
 
+    constexpr int kKscreenCommandTimeoutMs = 5000;
+
     /**
      * @brief Run `kscreen-doctor` directly via fork/execvp without shell interpolation.
      * @param args Arguments to pass to `kscreen-doctor`.
      * @param stdout_out Optional pointer to receive captured stdout.
-     * @return Exit status (0 on success), or -1 on spawn/wait error.
+     * @return Exit status (0 on success), or -1 on spawn/wait/timeout error.
      */
     int run_kscreen_doctor(const std::vector<std::string> &args, std::string *stdout_out = nullptr) {
       int pipefd[2] {-1, -1};
       if (stdout_out != nullptr) {
-        if (pipe(pipefd) != 0) {
-          BOOST_LOG(error) << "kscreen_manager: pipe() failed: " << std::strerror(errno);
+        if (pipe2(pipefd, O_CLOEXEC) != 0) {
+          BOOST_LOG(error) << "kscreen_manager: pipe2() failed: " << std::strerror(errno);
           return -1;
         }
       }
+
+      // Build argv before fork() so the child process performs no heap allocations.
+      std::string prog = "kscreen-doctor";
+      std::vector<char *> argv;
+      argv.reserve(args.size() + 2);
+      argv.push_back(prog.data());
+      for (const auto &a : args) {
+        argv.push_back(const_cast<char *>(a.c_str()));
+      }
+      argv.push_back(nullptr);
 
       pid_t pid = fork();
       if (pid < 0) {
@@ -60,35 +78,100 @@ namespace platf::kscreen {
           close(pipefd[1]);
         }
 
-        std::vector<char *> argv;
-        argv.reserve(args.size() + 2);
-        std::string prog = "kscreen-doctor";
-        argv.push_back(prog.data());
-        for (const auto &a : args) {
-          argv.push_back(const_cast<char *>(a.c_str()));
-        }
-        argv.push_back(nullptr);
-
-        execvp("kscreen-doctor", argv.data());
+        execvp(prog.c_str(), argv.data());
         _exit(127);
       }
+
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kKscreenCommandTimeoutMs);
+      bool timed_out = false;
 
       if (stdout_out != nullptr) {
         close(pipefd[1]);
         stdout_out->clear();
+
+        int flags = fcntl(pipefd[0], F_GETFL, 0);
+        if (flags >= 0) {
+          fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+        }
+
         char buf[4096];
-        ssize_t n = 0;
-        while ((n = read(pipefd[0], buf, sizeof(buf))) > 0) {
-          stdout_out->append(buf, static_cast<size_t>(n));
+        while (true) {
+          auto remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()
+          ).count();
+          if (remaining_ms <= 0) {
+            timed_out = true;
+            break;
+          }
+
+          struct pollfd pfd {
+            pipefd[0], POLLIN | POLLHUP, 0
+          };
+          int pr = poll(&pfd, 1, static_cast<int>(remaining_ms));
+          if (pr < 0) {
+            if (errno == EINTR) {
+              continue;
+            }
+            break;
+          }
+          if (pr == 0) {
+            timed_out = true;
+            break;
+          }
+
+          bool eof = false;
+          while (true) {
+            ssize_t n = read(pipefd[0], buf, sizeof(buf));
+            if (n > 0) {
+              stdout_out->append(buf, static_cast<size_t>(n));
+            } else if (n == 0) {
+              eof = true;
+              break;
+            } else if (errno == EINTR) {
+              continue;
+            } else {
+              if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                eof = true;
+              }
+              break;
+            }
+          }
+          if (eof) {
+            break;
+          }
         }
         close(pipefd[0]);
       }
 
       int status = 0;
-      if (waitpid(pid, &status, 0) < 0) {
-        BOOST_LOG(error) << "kscreen_manager: waitpid() failed: " << std::strerror(errno);
+      pid_t waited = 0;
+      while (!timed_out) {
+        waited = waitpid(pid, &status, WNOHANG);
+        if (waited == pid) {
+          break;
+        }
+        if (waited < 0) {
+          if (errno == EINTR) {
+            continue;
+          }
+          BOOST_LOG(error) << "kscreen_manager: waitpid() failed: " << std::strerror(errno);
+          return -1;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+          timed_out = true;
+          break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+
+      if (timed_out) {
+        BOOST_LOG(warning) << "kscreen_manager: kscreen-doctor timed out after " << kKscreenCommandTimeoutMs << "ms";
+        kill(pid, SIGKILL);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
         return -1;
       }
+
       if (!WIFEXITED(status)) {
         return -1;
       }
@@ -311,6 +394,10 @@ namespace platf::kscreen {
     }
 
     auto parsed = parse_kscreen_doctor_json(json_out);
+    if (parsed.empty()) {
+      BOOST_LOG(error) << "kscreen_manager: kscreen-doctor -j returned no outputs; aborting device_only mode";
+      return false;
+    }
     auto physical = filter_physical_enabled_outputs(parsed, virtual_output_name);
 
     // Persist backup BEFORE disabling any physical output so crashes can always recover,
@@ -450,6 +537,31 @@ namespace platf::kscreen {
     state.scale = json_double_or(entry, "scale", 1.0);
     state.priority = json_int_or(entry, "priority", 0);
     return state;
+  }
+
+  namespace {
+    std::atomic<int> g_device_only_ref_count {0};
+  }
+
+  void acquire_device_only_session() {
+    g_device_only_ref_count.fetch_add(1, std::memory_order_acq_rel);
+  }
+
+  bool release_device_only_session(const std::filesystem::path &backup_path) {
+    int prev = g_device_only_ref_count.load(std::memory_order_acquire);
+    while (prev > 0) {
+      if (g_device_only_ref_count.compare_exchange_weak(prev, prev - 1, std::memory_order_acq_rel)) {
+        if (prev == 1) {
+          return restore_physical_outputs(backup_path);
+        }
+        return true;
+      }
+    }
+    return true;
+  }
+
+  int active_device_only_sessions() {
+    return g_device_only_ref_count.load(std::memory_order_acquire);
   }
 
 }  // namespace platf::kscreen

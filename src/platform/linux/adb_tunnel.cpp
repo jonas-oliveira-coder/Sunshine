@@ -115,6 +115,14 @@ namespace platf::adb {
       unique_fd read_fd(pipefd[0]);
       unique_fd write_fd(pipefd[1]);
 
+      std::vector<char *> argv;
+      argv.reserve(args.size() + 2);
+      argv.push_back(const_cast<char *>(adb_path.c_str()));
+      for (const auto &arg : args) {
+        argv.push_back(const_cast<char *>(arg.c_str()));
+      }
+      argv.push_back(nullptr);
+
       pid_t pid = ::fork();
       if (pid < 0) {
         return false;
@@ -128,14 +136,6 @@ namespace platf::adb {
         }
         read_fd.reset();
         write_fd.reset();
-
-        std::vector<char *> argv;
-        argv.reserve(args.size() + 2);
-        argv.push_back(const_cast<char *>(adb_path.c_str()));
-        for (const auto &arg : args) {
-          argv.push_back(const_cast<char *>(arg.c_str()));
-        }
-        argv.push_back(nullptr);
 
         ::execv(adb_path.c_str(), argv.data());
         ::_exit(127);

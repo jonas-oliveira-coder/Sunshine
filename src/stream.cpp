@@ -567,6 +567,7 @@ namespace stream {
     std::uint32_t target_session_id {0};  ///< Target session ID when display_mode is join_session.
     mutable std::mutex output_name_mutex;  ///< Protects concurrent reads/writes to output_name.
     std::string output_name;  ///< Active compositor output name for this stream.
+    std::atomic<const void *> capture_group_key {nullptr};  ///< Resolved capture group key for join_session handoff.
     std::string input_session_id;  ///< Stable client identity used to retain input devices across resume.
 
     safe::mail_raw_t::event_t<bool> shutdown_event;  ///< Event raised when the stream should shut down.
@@ -2303,6 +2304,14 @@ namespace stream {
     void set_output_name(session_t &session, std::string_view name) {
       std::lock_guard lock {session.output_name_mutex};
       session.output_name = name;
+    }
+
+    const void *capture_group_key(const session_t &session) {
+      return session.capture_group_key.load(std::memory_order_acquire);
+    }
+
+    void set_capture_group_key(session_t &session, const void *key) {
+      session.capture_group_key.store(key, std::memory_order_release);
     }
 
     /**

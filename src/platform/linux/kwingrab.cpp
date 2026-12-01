@@ -426,21 +426,33 @@ namespace kwin {
         std::shared_ptr<output_parameter_t> target_params;
         size_t best_order = SIZE_MAX;
 
-        for (auto const &[output_, params_] : outputs) {
-          if (params_->name.rfind("Sunshine-", 0) == 0) {
-            continue;
+        auto find_physical_output = [&]() {
+          target_output = nullptr;
+          target_params.reset();
+          best_order = SIZE_MAX;
+          for (auto const &[output_, params_] : outputs) {
+            if (params_->name.rfind("Sunshine-", 0) == 0) {
+              continue;
+            }
+            if (!output_name.empty() && params_->name == output_name) {
+              target_output = output_;
+              target_params = params_;
+              break;
+            }
+            const size_t order = get_order_for_output_name(params_->name);
+            if (!target_output || order < best_order) {
+              target_output = output_;
+              target_params = params_;
+              best_order = order;
+            }
           }
-          if (!output_name.empty() && params_->name == output_name) {
-            target_output = output_;
-            target_params = params_;
-            break;
-          }
-          const size_t order = get_order_for_output_name(params_->name);
-          if (!target_output || order < best_order) {
-            target_output = output_;
-            target_params = params_;
-            best_order = order;
-          }
+        };
+
+        find_physical_output();
+        for (int attempt = 0; !target_output && attempt < 10; ++attempt) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(150));
+          wl_display_roundtrip(wl_display);
+          find_physical_output();
         }
 
         if (!target_output || !target_params) {
@@ -768,7 +780,7 @@ namespace kwin {
 
     ~kwin_t() override {
       if (display_mode == rtsp_stream::display_mode_e::device_only) {
-        platf::kscreen::restore_physical_outputs(platf::appdata() / "active_physical_backup.json");
+        device_only_guard.reset();
       } else if (display_mode == rtsp_stream::display_mode_e::extend_virtual && !unique_id.empty() && !output_name.empty()) {
         const auto kscreen_outputs = platf::kscreen::query_kscreen_outputs();
         if (auto state = platf::kscreen::find_output_state(kscreen_outputs, output_name)) {
@@ -778,6 +790,9 @@ namespace kwin {
     }
 
     int configure_stream(const std::string &display_name, int &out_pipewire_fd, uint32_t &out_pipewire_node, uint64_t &out_pipewire_objectserial) override {
+      if (display_mode == rtsp_stream::display_mode_e::device_only && !device_only_guard) {
+        device_only_guard.emplace(platf::appdata() / "active_physical_backup.json");
+      }
       screencast = std::make_unique<screencast_t>();
       if (screencast->init(true) < 0) {
         return -1;
@@ -805,6 +820,7 @@ namespace kwin {
     }
 
     std::unique_ptr<screencast_t> screencast;  ///< Screencast.
+    std::optional<platf::kscreen::device_only_guard_t> device_only_guard;  ///< Ref-counted device_only lease.
   };
 }  // namespace kwin
 
@@ -824,8 +840,16 @@ namespace platf {
       return nullptr;
     }
 
-    if (config.display_mode != rtsp_stream::display_mode_e::device_only) {
-      platf::kscreen::restore_physical_outputs(platf::appdata() / "active_physical_backup.json");
+    if (config.display_mode != rtsp_stream::display_mode_e::device_only &&
+        platf::kscreen::active_device_only_sessions() == 0) {
+      const auto backup_path = platf::appdata() / "active_physical_backup.json";
+      std::error_code ec;
+      const bool had_backup = std::filesystem::exists(backup_path, ec);
+      platf::kscreen::restore_physical_outputs(backup_path);
+      if (had_backup && config.display_mode == rtsp_stream::display_mode_e::mirror_pc) {
+        // Give KWin a brief moment to re-expose physical wl_output globals before binding.
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+      }
     }
 
     auto display = std::make_shared<kwin::kwin_t>();

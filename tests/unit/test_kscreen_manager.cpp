@@ -165,4 +165,37 @@ TEST(KScreenManagerTest, NullAndMismatchedJsonFieldsDoNotThrow) {
   std::filesystem::remove(tmp);
 }
 
+TEST(KScreenManagerTest, DeviceOnlySessionRefCountOnlyRestoresOnLastRelease) {
+  auto backup = std::filesystem::temp_directory_path() / "test_backup_refcount.json";
+  std::filesystem::remove(backup);
+  ASSERT_TRUE(platf::kscreen::write_physical_backup(backup, {}));
+  ASSERT_TRUE(std::filesystem::exists(backup));
+
+  const int baseline = platf::kscreen::active_device_only_sessions();
+  {
+    platf::kscreen::device_only_guard_t guard1(backup);
+    EXPECT_EQ(platf::kscreen::active_device_only_sessions(), baseline + 1);
+    {
+      platf::kscreen::device_only_guard_t guard2(backup);
+      EXPECT_EQ(platf::kscreen::active_device_only_sessions(), baseline + 2);
+    }
+    EXPECT_EQ(platf::kscreen::active_device_only_sessions(), baseline + 1);
+    // First release must NOT restore/remove the backup while a second session is active
+    EXPECT_TRUE(std::filesystem::exists(backup));
+  }
+
+  EXPECT_EQ(platf::kscreen::active_device_only_sessions(), baseline);
+  if (baseline == 0) {
+    // Last release triggers restore_physical_outputs(), which cleans up the empty backup file
+    EXPECT_FALSE(std::filesystem::exists(backup));
+  }
+  std::filesystem::remove(backup);
+}
+
+TEST(KScreenManagerTest, EmptyKScreenDoctorJsonReturnsEmptyList) {
+  EXPECT_TRUE(platf::kscreen::parse_kscreen_doctor_json("").empty());
+  EXPECT_TRUE(platf::kscreen::parse_kscreen_doctor_json("{}").empty());
+  EXPECT_TRUE(platf::kscreen::parse_kscreen_doctor_json(R"({"outputs": []})").empty());
+}
+
 #endif
