@@ -623,6 +623,71 @@ namespace rtsp_stream {
       return (int) _session_slots->size();
     }
 
+    std::vector<active_session_info_t> active_sessions() {
+      auto lg = _session_slots.lock();
+      std::vector<active_session_info_t> result;
+      result.reserve(_session_slots->size());
+      for (const auto &slot : *_session_slots) {
+        const auto st = stream::session::state(*slot);
+        if (st == stream::session::state_e::STOPPING || st == stream::session::state_e::STOPPED) {
+          continue;
+        }
+        result.push_back(active_session_info_t {
+          .id = stream::session::launch_session_id(*slot),
+          .client_name = stream::session::client_name(*slot),
+          .display_mode = stream::session::display_mode(*slot),
+          .output_name = stream::session::output_name(*slot),
+        });
+      }
+      return result;
+    }
+
+    bool has_active_session(uint32_t session_id) {
+      if (session_id == 0) {
+        return false;
+      }
+      auto lg = _session_slots.lock();
+      for (const auto &slot : *_session_slots) {
+        const auto st = stream::session::state(*slot);
+        if (st == stream::session::state_e::STOPPING || st == stream::session::state_e::STOPPED) {
+          continue;
+        }
+        if (stream::session::launch_session_id(*slot) == session_id) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    stream::session_t *find_session_group_key(uint32_t session_id) {
+      if (session_id == 0) {
+        return nullptr;
+      }
+      auto lg = _session_slots.lock();
+      uint32_t current_id = session_id;
+      for (int depth = 0; depth < 8; ++depth) {
+        stream::session_t *found = nullptr;
+        for (const auto &slot : *_session_slots) {
+          if (stream::session::launch_session_id(*slot) == current_id) {
+            found = slot.get();
+            break;
+          }
+        }
+        if (!found) {
+          return nullptr;
+        }
+        if (stream::session::display_mode(*found) != display_mode_e::join_session) {
+          return found;
+        }
+        const auto next_id = stream::session::target_session_id(*found);
+        if (next_id == 0 || next_id == current_id) {
+          return found;
+        }
+        current_id = next_id;
+      }
+      return nullptr;
+    }
+
     safe::event_t<std::shared_ptr<launch_session_t>> launch_event;  ///< Launch event.
     std::mutex _pending_mutex;
     std::deque<std::shared_ptr<launch_session_t>> _pending_sessions;
@@ -740,6 +805,20 @@ namespace rtsp_stream {
     server.clear(false);
 
     return server.session_count();
+  }
+
+  std::vector<active_session_info_t> active_sessions() {
+    server.clear(false);
+    return server.active_sessions();
+  }
+
+  bool has_active_session(uint32_t session_id) {
+    server.clear(false);
+    return server.has_active_session(session_id);
+  }
+
+  stream::session_t *find_session_group_key(uint32_t session_id) {
+    return server.find_session_group_key(session_id);
   }
 
   void terminate_sessions() {

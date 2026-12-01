@@ -477,6 +477,33 @@ namespace nvhttp {
     return uuid;
   }
 
+  namespace {
+    constexpr std::array<std::pair<std::string_view, rtsp_stream::display_mode_e>, 4> DISPLAY_MODE_TABLE {{
+      {"mirror_pc"sv, rtsp_stream::display_mode_e::mirror_pc},
+      {"extend_virtual"sv, rtsp_stream::display_mode_e::extend_virtual},
+      {"device_only"sv, rtsp_stream::display_mode_e::device_only},
+      {"join_session"sv, rtsp_stream::display_mode_e::join_session},
+    }};
+  }  // namespace
+
+  rtsp_stream::display_mode_e parse_display_mode(std::string_view mode) {
+    for (const auto &[name, value] : DISPLAY_MODE_TABLE) {
+      if (name == mode) {
+        return value;
+      }
+    }
+    return rtsp_stream::display_mode_e::extend_virtual;
+  }
+
+  std::string_view display_mode_to_string(rtsp_stream::display_mode_e mode) {
+    for (const auto &[name, value] : DISPLAY_MODE_TABLE) {
+      if (value == mode) {
+        return name;
+      }
+    }
+    return "extend_virtual"sv;
+  }
+
   /**
    * @brief Create launch session.
    *
@@ -521,6 +548,9 @@ namespace nvhttp {
     launch_session->continuous_audio = util::from_view(get_arg(args, "continuousAudio", "0"));
     launch_session->gcmap = (int) util::from_view(get_arg(args, "gcmap", "0"));
     launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
+    launch_session->display_mode = parse_display_mode(get_arg(args, "displayMode", "extend_virtual"));
+    const auto target_session = util::from_view(get_arg(args, "targetSessionId", "0"));
+    launch_session->target_session_id = target_session > 0 ? static_cast<uint32_t>(target_session) : 0;
 
     // Encrypted RTSP is enabled with client reported corever >= 1
     auto corever = util::from_view(get_arg(args, "corever", "0"));
@@ -1313,6 +1343,17 @@ namespace nvhttp {
     tree.put("root.currentgame", 0);
     tree.put("root.state", current_appid > 0 ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
 
+    pt::ptree active_sessions_node;
+    for (const auto &session_info : rtsp_stream::active_sessions()) {
+      pt::ptree session_node;
+      session_node.put("<xmlattr>.id", session_info.id);
+      session_node.put("<xmlattr>.clientName", session_info.client_name);
+      session_node.put("<xmlattr>.displayMode", display_mode_to_string(session_info.display_mode));
+      session_node.put("<xmlattr>.outputName", session_info.output_name);
+      active_sessions_node.add_child("Session", session_node);
+    }
+    tree.add_child("root.ActiveSessions", active_sessions_node);
+
     std::ostringstream data;
 
     pt::write_xml(data, tree);
@@ -1416,6 +1457,15 @@ namespace nvhttp {
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
     launch_session->client_addr = request->remote_endpoint().address().to_string();
+
+    if (launch_session->display_mode == rtsp_stream::display_mode_e::join_session &&
+        (launch_session->target_session_id == 0 || !rtsp_stream::has_active_session(launch_session->target_session_id))) {
+      tree.put("root.<xmlattr>.status_code", 404);
+      tree.put("root.<xmlattr>.status_message", "Target session not found");
+      tree.put("root.gamesession", 0);
+
+      return;
+    }
 
     if (rtsp_stream::session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
@@ -1532,6 +1582,15 @@ namespace nvhttp {
     }
     const auto launch_session = make_launch_session(host_audio, args);
     launch_session->client_addr = request->remote_endpoint().address().to_string();
+
+    if (launch_session->display_mode == rtsp_stream::display_mode_e::join_session &&
+        (launch_session->target_session_id == 0 || !rtsp_stream::has_active_session(launch_session->target_session_id))) {
+      tree.put("root.<xmlattr>.status_code", 404);
+      tree.put("root.<xmlattr>.status_message", "Target session not found");
+      tree.put("root.resume", 0);
+
+      return;
+    }
 
     if (no_active_sessions) {
       // We want to prepare display only if there are no active sessions at

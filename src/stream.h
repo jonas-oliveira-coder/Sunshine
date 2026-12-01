@@ -13,6 +13,7 @@
 // local includes
 #include "audio.h"
 #include "crypto.h"
+#include "rtsp.h"
 #include "video.h"
 
 namespace stream {
@@ -94,5 +95,29 @@ namespace stream {
      * @return PEM certificate associated with the session's client.
      */
     const std::string &client_cert(session_t &session);
+    /**
+     * @brief Return the RTSP launch session ID for a stream session.
+     */
+    uint32_t launch_session_id(const session_t &session);
+    /**
+     * @brief Return the friendly client name for a stream session.
+     */
+    const std::string &client_name(const session_t &session);
+    /**
+     * @brief Return the requested display mode for a stream session.
+     */
+    rtsp_stream::display_mode_e display_mode(const session_t &session);
+    /**
+     * @brief Return the target session ID for join_session mode.
+     */
+    uint32_t target_session_id(const session_t &session);
+    /**
+     * @brief Return the active compositor output name for a stream session.
+     */
+    std::string output_name(const session_t &session);
+    /**
+     * @brief Update the active compositor output name for a stream session.
+     */
+    void set_output_name(session_t &session, std::string_view name);
   }  // namespace session
 }  // namespace stream

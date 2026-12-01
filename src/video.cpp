@@ -34,6 +34,8 @@ extern "C" {
 #include "logging.h"
 #include "nvenc/nvenc_encoder.h"
 #include "platform/common.h"
+#include "rtsp.h"
+#include "stream.h"
 #include "sync.h"
 #include "video.h"
 #include "video_capture_groups.h"
@@ -3187,6 +3189,11 @@ namespace video {
     });
 
     const encoder_t *group_key = channel_data ? reinterpret_cast<const encoder_t *>(channel_data) : &encoder;
+    if (channel_data && stream::session::display_mode(*channel_data) == rtsp_stream::display_mode_e::join_session) {
+      if (auto *target_key = rtsp_stream::find_session_group_key(stream::session::target_session_id(*channel_data))) {
+        group_key = reinterpret_cast<const encoder_t *>(target_key);
+      }
+    }
     auto ref = capture_groups<capture_thread_async_ctx_t, start_capture_async, end_capture_async>().ref(group_key);
     if (!ref) {
       return;
@@ -3221,6 +3228,10 @@ namespace video {
         }
 
         display = ref->display_wp->lock();
+      }
+
+      if (channel_data && !display->output_name.empty()) {
+        stream::session::set_output_name(*channel_data, display->output_name);
       }
 
       auto encode_device = make_encode_device(*display, encoder, config);

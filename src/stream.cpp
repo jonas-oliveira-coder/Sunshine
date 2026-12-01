@@ -562,6 +562,11 @@ namespace stream {
 
     std::uint32_t launch_session_id;  ///< RTSP launch-session ID associated with this stream.
     std::string client_cert;  ///< PEM certificate for the paired client owning the stream.
+    std::string client_name;  ///< Friendly client name from pairing.
+    rtsp_stream::display_mode_e display_mode {rtsp_stream::display_mode_e::extend_virtual};  ///< Requested display topology mode.
+    std::uint32_t target_session_id {0};  ///< Target session ID when display_mode is join_session.
+    mutable std::mutex output_name_mutex;  ///< Protects concurrent reads/writes to output_name.
+    std::string output_name;  ///< Active compositor output name for this stream.
     std::string input_session_id;  ///< Stable client identity used to retain input devices across resume.
 
     safe::mail_raw_t::event_t<bool> shutdown_event;  ///< Event raised when the stream should shut down.
@@ -2274,6 +2279,32 @@ namespace stream {
       return session.client_cert;
     }
 
+    uint32_t launch_session_id(const session_t &session) {
+      return session.launch_session_id;
+    }
+
+    const std::string &client_name(const session_t &session) {
+      return session.client_name;
+    }
+
+    rtsp_stream::display_mode_e display_mode(const session_t &session) {
+      return session.display_mode;
+    }
+
+    uint32_t target_session_id(const session_t &session) {
+      return session.target_session_id;
+    }
+
+    std::string output_name(const session_t &session) {
+      std::lock_guard lock {session.output_name_mutex};
+      return session.output_name;
+    }
+
+    void set_output_name(session_t &session, std::string_view name) {
+      std::lock_guard lock {session.output_name_mutex};
+      session.output_name = name;
+    }
+
     /**
      * @brief Stop the active streaming session and prevent new packets from being queued.
      */
@@ -2395,6 +2426,9 @@ namespace stream {
       session->shutdown_event = mail->event<bool>(mail::shutdown);
       session->launch_session_id = launch_session.id;
       session->client_cert = launch_session.client_cert;
+      session->client_name = launch_session.client_name;
+      session->display_mode = launch_session.display_mode;
+      session->target_session_id = launch_session.target_session_id;
       session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
 
       session->config = config;

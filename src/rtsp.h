@@ -10,12 +10,27 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <vector>
 
 // local includes
 #include "crypto.h"
 #include "thread_safe.h"
 
+namespace stream {
+  struct session_t;
+}
+
 namespace rtsp_stream {
+  /**
+   * @brief Requested display topology mode for a streaming session.
+   */
+  enum class display_mode_e {
+    mirror_pc,  ///< Mirror the host desktop onto the client stream.
+    extend_virtual,  ///< Create an independent virtual display for the client.
+    device_only,  ///< Stream only to the client display (host physical outputs disabled where supported).
+    join_session,  ///< Share the capture group of an existing active streaming session.
+  };
   /**
    * @brief Describe the codecs advertised by a host, independently of client identity.
    *
@@ -109,6 +124,18 @@ namespace rtsp_stream {
     std::string rtsp_url_scheme;  ///< URL scheme selected by the RTSP SETUP flow.
     uint32_t rtsp_iv_counter;  ///< Counter value mixed into encrypted RTSP IVs.
     std::string client_cert;  ///< PEM certificate for the paired Moonlight client.
+    display_mode_e display_mode {display_mode_e::extend_virtual};  ///< Requested display topology mode for this session.
+    uint32_t target_session_id {0};  ///< Target session ID to join when display_mode is join_session.
+  };
+
+  /**
+   * @brief Snapshot of an active streaming session for /serverinfo discovery.
+   */
+  struct active_session_info_t {
+    uint32_t id;  ///< Launch session identifier.
+    std::string client_name;  ///< Friendly client name.
+    display_mode_e display_mode;  ///< Display mode used by the session.
+    std::string output_name;  ///< Active compositor output name if known.
   };
 
   /**
@@ -129,6 +156,26 @@ namespace rtsp_stream {
    * @return Count of active sessions.
    */
   int session_count();
+
+  /**
+   * @brief Return metadata for all currently active streaming sessions.
+   * @return List of active session summaries.
+   */
+  std::vector<active_session_info_t> active_sessions();
+
+  /**
+   * @brief Check whether a streaming session with the given launch session ID is active.
+   * @param session_id Launch session ID to look up.
+   * @return True if an active session matches.
+   */
+  bool has_active_session(uint32_t session_id);
+
+  /**
+   * @brief Resolve the capture group key (root stream::session_t*) for a target session ID.
+   * @param session_id Target launch session ID.
+   * @return Pointer to the target session's capture-group owner, or nullptr if not found.
+   */
+  stream::session_t *find_session_group_key(uint32_t session_id);
 
   /**
    * @brief Terminates all running streaming sessions.

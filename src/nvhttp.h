@@ -24,6 +24,7 @@
 
 // local includes
 #include "crypto.h"
+#include "rtsp.h"
 
 /**
  * @brief Contains all the functions and variables related to the nvhttp (GameStream) server.
@@ -86,6 +87,22 @@ namespace nvhttp {
    * @param cert
    */
   void setup(const std::string &pkey, const std::string &cert);
+
+  /**
+   * @brief Parse a Moonlight displayMode query parameter into display_mode_e.
+   *
+   * @param mode Raw displayMode string; unknown or empty values default to extend_virtual.
+   * @return Parsed display mode enum value.
+   */
+  rtsp_stream::display_mode_e parse_display_mode(std::string_view mode);
+
+  /**
+   * @brief Convert a display_mode_e value to its protocol string representation.
+   *
+   * @param mode Display mode enum value.
+   * @return Protocol string representation.
+   */
+  std::string_view display_mode_to_string(rtsp_stream::display_mode_e mode);
 
   /**
    * @brief Simple-Web-Server HTTPS backend configured for Sunshine certificate handling.
