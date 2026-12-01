@@ -276,7 +276,7 @@ namespace platf::adb {
       return fd;
     }
 
-    bool send_all_nonblocking(int tcp_fd, const uint8_t *data, size_t len, int stop_event_fd, std::stop_token stop) {
+    bool send_all_nonblocking(int tcp_fd, const uint8_t *data, size_t len, int stop_event_fd, int cancel_fd, std::stop_token stop) {
       size_t sent = 0;
       while (sent < len && !stop.stop_requested()) {
         ssize_t n = ::send(tcp_fd, data + sent, len - sent, MSG_NOSIGNAL);
@@ -288,18 +288,19 @@ namespace platf::adb {
           continue;
         }
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-          std::array<pollfd, 2> pfds {{
+          std::array<pollfd, 3> pfds {{
             {stop_event_fd, POLLIN, 0},
+            {cancel_fd, POLLIN, 0},
             {tcp_fd, POLLOUT, 0},
           }};
           int rc = ::poll(pfds.data(), pfds.size(), 500);
           if (rc < 0 && errno != EINTR) {
             return false;
           }
-          if (pfds[0].revents & POLLIN) {
+          if ((pfds[0].revents & POLLIN) || (pfds[1].revents & POLLIN)) {
             return false;
           }
-          if (pfds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+          if (pfds[2].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             return false;
           }
           continue;
@@ -318,7 +319,7 @@ namespace platf::adb {
       return -1;
     }
 
-    void handle_bridge_client(unique_fd client_fd, std::stop_token stop, int stop_event_fd) {
+    void handle_bridge_client(unique_fd client_fd, std::stop_token stop, int stop_event_fd, int cancel_fd) {
       int nodelay = 1;
       ::setsockopt(client_fd.get(), IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
 
@@ -335,8 +336,9 @@ namespace platf::adb {
       std::array<uint8_t, 65536> scratch {};
 
       while (!stop.stop_requested()) {
-        std::array<pollfd, 2 + kUdpChannels.size()> pfds {{
+        std::array<pollfd, 3 + kUdpChannels.size()> pfds {{
           {stop_event_fd, POLLIN, 0},
+          {cancel_fd, POLLIN, 0},
           {client_fd.get(), POLLIN, 0},
           {udp_fds[0].get(), POLLIN, 0},
           {udp_fds[1].get(), POLLIN, 0},
@@ -353,15 +355,15 @@ namespace platf::adb {
         if (rc == 0) {
           continue;
         }
-        if (pfds[0].revents & POLLIN) {
+        if ((pfds[0].revents & POLLIN) || (pfds[1].revents & POLLIN)) {
           break;
         }
 
         // TCP -> local UDP
-        if (pfds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        if (pfds[2].revents & (POLLERR | POLLHUP | POLLNVAL)) {
           break;
         }
-        if (pfds[1].revents & POLLIN) {
+        if (pfds[2].revents & POLLIN) {
           bool connection_closed = false;
           while (true) {
             ssize_t n = ::recv(client_fd.get(), scratch.data(), scratch.size(), 0);
@@ -412,13 +414,13 @@ namespace platf::adb {
 
         // Local UDP -> TCP
         for (size_t i = 0; i < kUdpChannels.size(); ++i) {
-          if (pfds[2 + i].revents & POLLIN) {
+          if (pfds[3 + i].revents & POLLIN) {
             while (true) {
               ssize_t n = ::recvfrom(udp_fds[i].get(), scratch.data(), kMaxUdpPayload, 0, nullptr, nullptr);
               if (n > 0) {
                 std::vector<uint8_t> payload(scratch.data(), scratch.data() + n);
                 auto framed = encode_udp_frame(kUdpChannels[i], payload);
-                if (!framed.empty() && !send_all_nonblocking(client_fd.get(), framed.data(), framed.size(), stop_event_fd, stop)) {
+                if (!framed.empty() && !send_all_nonblocking(client_fd.get(), framed.data(), framed.size(), stop_event_fd, cancel_fd, stop)) {
                   return;
                 }
               } else if (n < 0 && errno == EINTR) {
@@ -453,6 +455,20 @@ namespace platf::adb {
 
       BOOST_LOG(info) << "ADB USB tunnel bridge listening on 127.0.0.1:" << kTunnelBridgePort;
 
+      unique_fd client_cancel_fd;
+      std::jthread client_thread;
+      auto stop_active_client = [&]() {
+        if (client_thread.joinable()) {
+          client_thread.request_stop();
+          if (client_cancel_fd) {
+            uint64_t val = 1;
+            [[maybe_unused]] ssize_t ignored = ::write(client_cancel_fd.get(), &val, sizeof(val));
+          }
+          client_thread.join();
+        }
+        client_cancel_fd.reset();
+      };
+
       while (!stop.stop_requested()) {
         std::array<pollfd, 2> pfds {{
           {stop_event_fd, POLLIN, 0},
@@ -475,10 +491,20 @@ namespace platf::adb {
         if (pfds[1].revents & POLLIN) {
           unique_fd client_fd(::accept4(listen_fd.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
           if (client_fd) {
-            handle_bridge_client(std::move(client_fd), stop, stop_event_fd);
+            // Preempt any previous client session immediately so reconnects are never stalled in backlog
+            stop_active_client();
+            client_cancel_fd.reset(::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
+            if (client_cancel_fd) {
+              int cancel_fd = client_cancel_fd.get();
+              client_thread = std::jthread([c_fd = std::move(client_fd), stop_event_fd, cancel_fd](std::stop_token client_stop) mutable {
+                handle_bridge_client(std::move(c_fd), client_stop, stop_event_fd, cancel_fd);
+              });
+            }
           }
         }
       }
+
+      stop_active_client();
     }
 
     class adb_tunnel_deinit_t: public platf::deinit_t {
