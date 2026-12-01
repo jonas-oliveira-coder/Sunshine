@@ -45,7 +45,16 @@ namespace platf::kscreen {
   std::vector<kscreen_output_info_t> parse_kscreen_doctor_json(std::string_view json_str);
 
   /**
-   * @brief Filter connected, enabled physical outputs (excluding the virtual output and any Sunshine-* output).
+   * @brief Resolve an output name against parsed `kscreen-doctor -j` outputs,
+   * matching exact names as well as `Sunshine-<hex>` <-> `Virtual-Sunshine-<hex>`.
+   */
+  std::string resolve_output_name(
+    const std::vector<kscreen_output_info_t> &outputs,
+    std::string_view output_name
+  );
+
+  /**
+   * @brief Filter connected, enabled physical outputs (excluding the virtual output and any (Virtual-)Sunshine-* output).
    */
   std::vector<std::string> filter_physical_enabled_outputs(
     const std::vector<kscreen_output_info_t> &outputs,
@@ -159,6 +168,11 @@ namespace platf::kscreen {
    * @brief Apply a saved position, rotation, scale, and priority to an output via `kscreen-doctor`.
    */
   bool apply_output_state(const std::string &output_name, const kscreen_output_state_t &state);
+
+  /**
+   * @brief Reset an output's rotation to normal (`rotation.none`) via `kscreen-doctor`.
+   */
+  bool reset_output_rotation(const std::string &output_name);
 
   /**
    * @brief Save the extended virtual display layout for a client unique_id.

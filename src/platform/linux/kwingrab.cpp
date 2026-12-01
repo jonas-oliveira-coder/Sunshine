@@ -431,7 +431,7 @@ namespace kwin {
           target_params.reset();
           best_order = SIZE_MAX;
           for (auto const &[output_, params_] : outputs) {
-            if (params_->name.rfind("Sunshine-", 0) == 0) {
+            if (params_->name.rfind("Sunshine-", 0) == 0 || params_->name.rfind("Virtual-Sunshine-", 0) == 0) {
               continue;
             }
             if (!output_name.empty() && params_->name == output_name) {
@@ -528,9 +528,23 @@ namespace kwin {
           out_params->pos_y = 0;
         }
 
+        const bool target_landscape = (w > h);
+        const bool current_landscape = (out_params->width > out_params->height);
+        const bool orientation_mismatch = (w != h) && (out_params->width != out_params->height) && (target_landscape != current_landscape);
+        const bool has_non_normal_transform = (out_params->transform != WL_OUTPUT_TRANSFORM_NORMAL);
+
         if (display_mode == rtsp_stream::display_mode_e::extend_virtual && !unique_id.empty()) {
           if (auto saved = platf::kscreen::load_extended_layout(unique_id, platf::appdata() / "display_layouts.json")) {
+            if (orientation_mismatch || has_non_normal_transform || (saved->rotation != 1 && w != h)) {
+              saved->rotation = 1;
+            }
             if (platf::kscreen::apply_output_state(out_params->name, *saved)) {
+              wl_display_roundtrip(wl_display);
+              wl_display_roundtrip(wl_display);
+            }
+          } else if (orientation_mismatch || has_non_normal_transform) {
+            if (platf::kscreen::reset_output_rotation(out_params->name)) {
+              wl_display_roundtrip(wl_display);
               wl_display_roundtrip(wl_display);
             }
           }
@@ -538,6 +552,12 @@ namespace kwin {
           if (!platf::kscreen::enable_device_only_mode(out_params->name, platf::appdata() / "active_physical_backup.json")) {
             BOOST_LOG(warning) << "[kwingrab] enable_device_only_mode failed for "sv << out_params->name;
           } else {
+            wl_display_roundtrip(wl_display);
+            wl_display_roundtrip(wl_display);
+          }
+        } else if (orientation_mismatch || has_non_normal_transform) {
+          if (platf::kscreen::reset_output_rotation(out_params->name)) {
+            wl_display_roundtrip(wl_display);
             wl_display_roundtrip(wl_display);
           }
         }

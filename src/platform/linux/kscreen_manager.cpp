@@ -310,6 +310,33 @@ namespace platf::kscreen {
     return result;
   }
 
+  std::string resolve_output_name(
+    const std::vector<kscreen_output_info_t> &outputs,
+    std::string_view output_name
+  ) {
+    for (const auto &out : outputs) {
+      if (out.name == output_name) {
+        return out.name;
+      }
+    }
+    if (output_name.starts_with("Sunshine-")) {
+      const std::string prefixed = "Virtual-" + std::string(output_name);
+      for (const auto &out : outputs) {
+        if (out.name == prefixed) {
+          return out.name;
+        }
+      }
+    } else if (output_name.starts_with("Virtual-Sunshine-")) {
+      const std::string_view unprefixed = output_name.substr(std::string_view("Virtual-").size());
+      for (const auto &out : outputs) {
+        if (out.name == unprefixed) {
+          return out.name;
+        }
+      }
+    }
+    return std::string(output_name);
+  }
+
   std::vector<std::string> filter_physical_enabled_outputs(
     const std::vector<kscreen_output_info_t> &outputs,
     std::string_view virtual_output_name
@@ -319,7 +346,11 @@ namespace platf::kscreen {
       if (!out.connected || !out.enabled) {
         continue;
       }
-      if (out.name == virtual_output_name || out.name.starts_with("Sunshine-")) {
+      if (
+        out.name == virtual_output_name ||
+        out.name.starts_with("Sunshine-") ||
+        out.name.starts_with("Virtual-Sunshine-")
+      ) {
         continue;
       }
       physical.push_back(out.name);
@@ -331,8 +362,9 @@ namespace platf::kscreen {
     const std::vector<kscreen_output_info_t> &outputs,
     std::string_view output_name
   ) {
+    const std::string resolved = resolve_output_name(outputs, output_name);
     for (const auto &out : outputs) {
-      if (out.name == output_name) {
+      if (out.name == resolved) {
         return out.state;
       }
     }
@@ -398,7 +430,8 @@ namespace platf::kscreen {
       BOOST_LOG(error) << "kscreen_manager: kscreen-doctor -j returned no outputs; aborting device_only mode";
       return false;
     }
-    auto physical = filter_physical_enabled_outputs(parsed, virtual_output_name);
+    const std::string resolved_vname = resolve_output_name(parsed, virtual_output_name);
+    auto physical = filter_physical_enabled_outputs(parsed, resolved_vname);
 
     // Persist backup BEFORE disabling any physical output so crashes can always recover,
     // without clobbering an existing non-empty backup on re-entry.
@@ -408,8 +441,9 @@ namespace platf::kscreen {
     }
 
     std::vector<std::string> cmd_args;
-    cmd_args.push_back("output." + virtual_output_name + ".enable");
-    cmd_args.push_back("output." + virtual_output_name + ".priority.1");
+    cmd_args.push_back("output." + resolved_vname + ".enable");
+    cmd_args.push_back("output." + resolved_vname + ".rotation.none");
+    cmd_args.push_back("output." + resolved_vname + ".priority.1");
     for (const auto &phys : physical) {
       cmd_args.push_back("output." + phys + ".disable");
     }
@@ -467,6 +501,9 @@ namespace platf::kscreen {
       return false;
     }
 
+    const auto outputs = query_kscreen_outputs();
+    const std::string resolved_name = outputs.empty() ? output_name : resolve_output_name(outputs, output_name);
+
     const char *rotation_str = "none";
     switch (state.rotation) {
       case 2:
@@ -484,19 +521,34 @@ namespace platf::kscreen {
     }
 
     std::vector<std::string> cmd_args;
-    cmd_args.push_back("output." + output_name + ".position." + std::to_string(state.x) + "," + std::to_string(state.y));
-    cmd_args.push_back("output." + output_name + ".rotation." + rotation_str);
+    cmd_args.push_back("output." + resolved_name + ".position." + std::to_string(state.x) + "," + std::to_string(state.y));
+    cmd_args.push_back("output." + resolved_name + ".rotation." + rotation_str);
     if (state.scale > 0.0) {
       std::ostringstream scale_ss;
       scale_ss << state.scale;
-      cmd_args.push_back("output." + output_name + ".scale." + scale_ss.str());
+      cmd_args.push_back("output." + resolved_name + ".scale." + scale_ss.str());
     }
     if (state.priority > 0) {
-      cmd_args.push_back("output." + output_name + ".priority." + std::to_string(state.priority));
+      cmd_args.push_back("output." + resolved_name + ".priority." + std::to_string(state.priority));
     }
 
     if (run_kscreen_doctor(cmd_args) != 0) {
-      BOOST_LOG(warning) << "kscreen_manager: failed to apply saved layout for " << output_name;
+      BOOST_LOG(warning) << "kscreen_manager: failed to apply saved layout for " << resolved_name;
+      return false;
+    }
+    return true;
+  }
+
+  bool reset_output_rotation(const std::string &output_name) {
+    if (output_name.empty()) {
+      return false;
+    }
+
+    const auto outputs = query_kscreen_outputs();
+    const std::string resolved_name = outputs.empty() ? output_name : resolve_output_name(outputs, output_name);
+
+    if (run_kscreen_doctor({"output." + resolved_name + ".rotation.none"}) != 0) {
+      BOOST_LOG(warning) << "kscreen_manager: failed to reset rotation for " << resolved_name;
       return false;
     }
     return true;

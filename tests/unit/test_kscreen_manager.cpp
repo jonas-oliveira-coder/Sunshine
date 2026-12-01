@@ -198,4 +198,45 @@ TEST(KScreenManagerTest, EmptyKScreenDoctorJsonReturnsEmptyList) {
   EXPECT_TRUE(platf::kscreen::parse_kscreen_doctor_json(R"({"outputs": []})").empty());
 }
 
+TEST(KScreenManagerTest, ResolvesVirtualPrefixedOutputNamesAndFiltersThem) {
+  constexpr const char *sample_json = R"({
+    "outputs": [
+      {
+        "name": "eDP-1",
+        "connected": true,
+        "enabled": true,
+        "pos": { "x": 0, "y": 0 },
+        "rotation": 1,
+        "scale": 1.0,
+        "priority": 1
+      },
+      {
+        "name": "Virtual-Sunshine-e9cb8efd",
+        "connected": true,
+        "enabled": true,
+        "pos": { "x": 1920, "y": 0 },
+        "rotation": 2,
+        "scale": 1.0,
+        "priority": 2
+      }
+    ]
+  })";
+
+  auto parsed = platf::kscreen::parse_kscreen_doctor_json(sample_json);
+  ASSERT_EQ(parsed.size(), 2u);
+
+  EXPECT_EQ(platf::kscreen::resolve_output_name(parsed, "Sunshine-e9cb8efd"), "Virtual-Sunshine-e9cb8efd");
+  EXPECT_EQ(platf::kscreen::resolve_output_name(parsed, "Virtual-Sunshine-e9cb8efd"), "Virtual-Sunshine-e9cb8efd");
+  EXPECT_EQ(platf::kscreen::resolve_output_name(parsed, "Sunshine-00000000"), "Sunshine-00000000");
+
+  auto phys = platf::kscreen::filter_physical_enabled_outputs(parsed, "Sunshine-e9cb8efd");
+  ASSERT_EQ(phys.size(), 1u);
+  EXPECT_EQ(phys[0], "eDP-1");
+
+  auto vstate = platf::kscreen::find_output_state(parsed, "Sunshine-e9cb8efd");
+  ASSERT_TRUE(vstate.has_value());
+  EXPECT_EQ(vstate->x, 1920);
+  EXPECT_EQ(vstate->rotation, 2);
+}
+
 #endif
