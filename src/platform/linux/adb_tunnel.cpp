@@ -6,6 +6,7 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -13,10 +14,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
 #include <mutex>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <set>
 #include <sstream>
 #include <string>
 #include <sys/eventfd.h>
@@ -207,7 +210,8 @@ namespace platf::adb {
       return !timed_out_or_stopped && waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     }
 
-    std::string parse_first_ready_device(const std::string &devices_output) {
+    std::vector<std::string> parse_ready_devices(const std::string &devices_output) {
+      std::vector<std::string> serials;
       std::istringstream iss(devices_output);
       std::string line;
       while (std::getline(iss, line)) {
@@ -224,14 +228,14 @@ namespace platf::adb {
           state.pop_back();
         }
         if (state == "device") {
-          return serial;
+          serials.push_back(std::move(serial));
         }
       }
-      return {};
+      return serials;
     }
 
     void adb_monitor_loop(std::stop_token stop) {
-      std::string last_configured_serial;
+      std::set<std::string> configured_serials;
       std::mutex wait_mutex;
       std::condition_variable_any wait_cv;
 
@@ -240,28 +244,37 @@ namespace platf::adb {
         if (!adb_path.empty()) {
           std::string devices_out;
           if (run_adb_command(adb_path, {"devices"}, devices_out, stop)) {
-            std::string serial = parse_first_ready_device(devices_out);
-            if (!serial.empty()) {
-              if (serial != last_configured_serial) {
-                bool all_ok = true;
-                for (uint16_t port : kAdbReversePorts) {
-                  std::string port_spec = "tcp:" + std::to_string(port);
-                  std::string rev_out;
-                  if (!run_adb_command(adb_path, {"-s", serial, "reverse", port_spec, port_spec}, rev_out, stop)) {
-                    all_ok = false;
-                    break;
-                  }
-                }
-                if (all_ok) {
-                  last_configured_serial = serial;
-                  BOOST_LOG(info) << "ADB reverse tunnel configured for device " << serial;
+            std::vector<std::string> ready_serials = parse_ready_devices(devices_out);
+            std::set<std::string> ready_set(ready_serials.begin(), ready_serials.end());
+
+            for (auto it = configured_serials.begin(); it != configured_serials.end();) {
+              if (!ready_set.contains(*it)) {
+                it = configured_serials.erase(it);
+              } else {
+                ++it;
+              }
+            }
+
+            for (const auto &serial : ready_serials) {
+              if (configured_serials.contains(serial)) {
+                continue;
+              }
+              bool all_ok = true;
+              for (uint16_t port : kAdbReversePorts) {
+                std::string port_spec = "tcp:" + std::to_string(port);
+                std::string rev_out;
+                if (!run_adb_command(adb_path, {"-s", serial, "reverse", port_spec, port_spec}, rev_out, stop)) {
+                  all_ok = false;
+                  break;
                 }
               }
-            } else {
-              last_configured_serial.clear();
+              if (all_ok) {
+                configured_serials.insert(serial);
+                BOOST_LOG(info) << "ADB reverse tunnel configured for device " << serial;
+              }
             }
           } else {
-            last_configured_serial.clear();
+            configured_serials.clear();
           }
         }
 
@@ -465,27 +478,51 @@ namespace platf::adb {
         return;
       }
 
-      if (::listen(listen_fd.get(), 4) != 0) {
+      if (::listen(listen_fd.get(), 16) != 0) {
         return;
       }
 
       BOOST_LOG(info) << "ADB USB tunnel bridge listening on 127.0.0.1:" << kTunnelBridgePort;
 
-      unique_fd client_cancel_fd;
-      std::jthread client_thread;
-      auto stop_active_client = [&]() {
-        if (client_thread.joinable()) {
-          client_thread.request_stop();
-          if (client_cancel_fd) {
-            uint64_t val = 1;
-            [[maybe_unused]] ssize_t ignored = ::write(client_cancel_fd.get(), &val, sizeof(val));
+      struct bridge_client_session {
+        std::shared_ptr<std::atomic_bool> finished;
+        unique_fd cancel_fd;
+        std::jthread thread;
+      };
+
+      constexpr size_t kMaxBridgeClients = 16;
+      std::vector<bridge_client_session> client_sessions;
+
+      auto reap_finished_clients = [&]() {
+        for (auto it = client_sessions.begin(); it != client_sessions.end();) {
+          if (it->finished->load(std::memory_order_acquire)) {
+            if (it->thread.joinable()) {
+              it->thread.join();
+            }
+            it = client_sessions.erase(it);
+          } else {
+            ++it;
           }
-          client_thread.join();
         }
-        client_cancel_fd.reset();
+      };
+
+      auto stop_all_clients = [&]() {
+        for (auto &session : client_sessions) {
+          if (session.thread.joinable()) {
+            session.thread.request_stop();
+            if (session.cancel_fd) {
+              uint64_t val = 1;
+              [[maybe_unused]] ssize_t ignored = ::write(session.cancel_fd.get(), &val, sizeof(val));
+            }
+            session.thread.join();
+          }
+        }
+        client_sessions.clear();
       };
 
       while (!stop.stop_requested()) {
+        reap_finished_clients();
+
         std::array<pollfd, 2> pfds {{
           {stop_event_fd, POLLIN, 0},
           {listen_fd.get(), POLLIN, 0},
@@ -507,20 +544,39 @@ namespace platf::adb {
         if (pfds[1].revents & POLLIN) {
           unique_fd client_fd(::accept4(listen_fd.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
           if (client_fd) {
-            // Preempt any previous client session immediately so reconnects are never stalled in backlog
-            stop_active_client();
-            client_cancel_fd.reset(::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
-            if (client_cancel_fd) {
-              int cancel_fd = client_cancel_fd.get();
-              client_thread = std::jthread([c_fd = std::move(client_fd), stop_event_fd, cancel_fd](std::stop_token client_stop) mutable {
-                handle_bridge_client(std::move(c_fd), client_stop, stop_event_fd, cancel_fd);
+            reap_finished_clients();
+            if (client_sessions.size() >= kMaxBridgeClients) {
+              auto &oldest = client_sessions.front();
+              if (oldest.thread.joinable()) {
+                oldest.thread.request_stop();
+                if (oldest.cancel_fd) {
+                  uint64_t val = 1;
+                  [[maybe_unused]] ssize_t ignored = ::write(oldest.cancel_fd.get(), &val, sizeof(val));
+                }
+                oldest.thread.join();
+              }
+              client_sessions.erase(client_sessions.begin());
+            }
+
+            unique_fd cancel_fd(::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
+            if (cancel_fd) {
+              auto finished = std::make_shared<std::atomic_bool>(false);
+              int cancel_raw_fd = cancel_fd.get();
+              std::jthread thread([c_fd = std::move(client_fd), stop_event_fd, cancel_raw_fd, finished](std::stop_token client_stop) mutable {
+                handle_bridge_client(std::move(c_fd), client_stop, stop_event_fd, cancel_raw_fd);
+                finished->store(true, std::memory_order_release);
+              });
+              client_sessions.push_back(bridge_client_session {
+                std::move(finished),
+                std::move(cancel_fd),
+                std::move(thread),
               });
             }
           }
         }
       }
 
-      stop_active_client();
+      stop_all_clients();
     }
 
     class adb_tunnel_deinit_t: public platf::deinit_t {
