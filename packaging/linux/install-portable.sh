@@ -6,12 +6,23 @@ BIN_DIR="${HOME}/.local/bin"
 CFG_DIR="${HOME}/.config/sunshine"
 SYSTEMD_DIR="${HOME}/.config/systemd/user"
 
+if [[ "$(uname -m)" != "x86_64" ]]; then
+  echo "[ERR] Arquitetura não suportada: $(uname -m) (requer x86_64)" >&2
+  exit 1
+fi
+
+if ldd "${SCRIPT_DIR}/sunshine" 2>&1 | grep -q 'not found'; then
+  echo "[ERR] Bibliotecas compartilhadas ausentes para ${SCRIPT_DIR}/sunshine:" >&2
+  ldd "${SCRIPT_DIR}/sunshine" 2>&1 | grep 'not found' >&2
+  exit 1
+fi
+
 mkdir -p "${BIN_DIR}" "${CFG_DIR}" "${SYSTEMD_DIR}"
 
 install -m 0755 "${SCRIPT_DIR}/sunshine" "${BIN_DIR}/sunshine"
 install -m 0755 "${SCRIPT_DIR}/sunshine-display-ctl" "${BIN_DIR}/sunshine-display-ctl"
 
-if [ ! -f "${CFG_DIR}/apps.json" ]; then
+if [[ ! -f "${CFG_DIR}/apps.json" && -f "${SCRIPT_DIR}/apps.bazzite.json" ]]; then
   install -m 0644 "${SCRIPT_DIR}/apps.bazzite.json" "${CFG_DIR}/apps.json"
   echo "[OK] apps.json instalado em ${CFG_DIR}/apps.json"
 else
@@ -43,6 +54,7 @@ if command -v setcap >/dev/null 2>&1; then
 fi
 
 systemctl --user daemon-reload
-systemctl --user enable --now sunshine.service || true
+systemctl --user enable sunshine.service || true
+systemctl --user restart sunshine.service || true
 
 echo "[OK] Sunshine portátil instalado e configurado para Bazzite."
