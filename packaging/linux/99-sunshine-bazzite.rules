@@ -1,0 +1,4 @@
+# Regras udev para Sunshine no Bazzite (touch nativo via uinput/uhid + dispositivos Android/ADB)
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess", MODE="0660", GROUP="input"
+KERNEL=="uhid", SUBSYSTEM=="misc", TAG+="uaccess", MODE="0660", GROUP="input"
+SUBSYSTEM=="usb", ATTR{idVendor}=="*", ENV{ADB_VENDOR_ID}=="*", MODE="0666", GROUP="plugdev", TAG+="uaccess"

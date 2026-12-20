@@ -36,7 +36,7 @@ using namespace std::literals;
 
 namespace platf::adb {
   namespace {
-    constexpr std::array<uint16_t, 4> kAdbReversePorts {47989, 47984, 48010, 48015};
+    constexpr std::array<uint16_t, 5> kAdbReversePorts {47989, 47984, 48010, 48015, 48016};
     constexpr std::array<uint16_t, 3> kUdpChannels {kChannelVideo, kChannelControl, kChannelAudio};
     constexpr auto kAdbPollInterval = 3s;
     constexpr int kAdbCommandTimeoutMs = 2000;
@@ -136,6 +136,18 @@ namespace platf::adb {
         }
         read_fd.reset();
         write_fd.reset();
+
+        // Close all inherited file descriptors >= 3 so a spawned adb daemon
+        // never holds Sunshine's listening sockets (e.g. RTSP port 48010).
+        if (::close_range(3, ~0U, 0) != 0) {
+          long max_fd = ::sysconf(_SC_OPEN_MAX);
+          if (max_fd < 0 || max_fd > 65536) {
+            max_fd = 4096;
+          }
+          for (int fd = 3; fd < max_fd; ++fd) {
+            ::close(fd);
+          }
+        }
 
         ::execv(adb_path.c_str(), argv.data());
         ::_exit(127);

@@ -540,6 +540,26 @@ namespace platf::kscreen {
     return true;
   }
 
+  bool ensure_physical_outputs_enabled() {
+    auto outputs = query_kscreen_outputs();
+    std::vector<std::string> cmd_args;
+    for (const auto &out : outputs) {
+      if (!out.enabled &&
+          !out.name.starts_with("Virtual-Sunshine-") &&
+          !out.name.starts_with("Sunshine-")) {
+        cmd_args.push_back("output." + out.name + ".enable");
+      }
+    }
+    if (cmd_args.empty()) {
+      return true;
+    }
+    if (run_kscreen_doctor(cmd_args) != 0) {
+      BOOST_LOG(warning) << "kscreen_manager: failed to re-enable physical outputs";
+      return false;
+    }
+    return true;
+  }
+
   std::vector<kscreen_output_info_t> query_kscreen_outputs() {
     std::string json_out;
     if (run_kscreen_doctor({"-j"}, &json_out) != 0) {

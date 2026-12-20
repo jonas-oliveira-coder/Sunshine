@@ -36,11 +36,22 @@ jobs:
       - name: Run Unit Tests
         run: |
           ./build/tests/test_sunshine --gtest_filter="NvHttpDisplayModeTest.*:KScreenManagerTest.*:WaylandTransformTest.*:TouchTransformTest.*:UsbTunnelTest.*"
+          python3 -m unittest tests/test_display_ctl.py -v
 
-      - name: Upload Fedora RPM & Binary Artifacts
+      - name: Package Portable Bundle
+        run: |
+          mkdir -p build/portable
+          cp build/sunshine build/portable/sunshine
+          cp scripts/sunshine-display-ctl build/portable/sunshine-display-ctl
+          cp packaging/linux/apps.bazzite.json build/portable/apps.bazzite.json
+          cp packaging/linux/99-sunshine-bazzite.rules build/portable/99-sunshine-bazzite.rules
+          cp packaging/linux/install-portable.sh build/portable/install-portable.sh
+          tar -czf build/sunshine-bazzite-portable.tar.gz -C build/portable .
+
+      - name: Upload Fedora RPM & Portable Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: sunshine-fedora-x86_64
+          name: sunshine-bazzite-x86_64
           path: |
             build/*.rpm
-            build/sunshine
+            build/sunshine-bazzite-portable.tar.gz

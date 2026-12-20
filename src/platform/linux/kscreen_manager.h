@@ -109,6 +109,16 @@ namespace platf::kscreen {
   bool restore_physical_outputs(const std::filesystem::path &backup_path);
 
   /**
+   * @brief Enable any currently disabled physical outputs via kscreen-doctor.
+   *
+   * Used when entering non-exclusive modes so KWin's per-output saved topology
+   * from a prior device_only session cannot leave physical displays disabled.
+   *
+   * @return `true` when physical outputs are enabled (or none were disabled).
+   */
+  bool ensure_physical_outputs_enabled();
+
+  /**
    * @brief Acquire a reference-counted lease for an active device_only session.
    */
   void acquire_device_only_session();

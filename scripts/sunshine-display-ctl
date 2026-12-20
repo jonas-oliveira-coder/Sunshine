@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Gerenciador de topologia de displays para Sunshine no Bazzite (KDE/Wayland)."""
+
+import argparse
+import json
+import os
+import subprocess
+from pathlib import Path
+
+DEFAULT_STATE_PATH = Path("/tmp/sunshine-display-state.json")
+
+
+def load_state(state_path: Path) -> dict:
+    if state_path.exists():
+        try:
+            return json.loads(state_path.read_text())
+        except json.JSONDecodeError:
+            pass
+    return {"sessions": {}, "active_exclusive": None, "saved_physical": []}
+
+
+def save_state(state_path: Path, state: dict) -> None:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(state, indent=2))
+
+
+def get_outputs() -> list[dict]:
+    """Consulta saídas atuais via kscreen-doctor -j."""
+    res = subprocess.run(
+        ["kscreen-doctor", "-j"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return []
+    data = json.loads(res.stdout)
+    return data.get("outputs", [])
+
+
+def apply_kscreen(args: list[str]) -> None:
+    """Aplica alterações de topologia via kscreen-doctor."""
+    if not args:
+        return
+    subprocess.run(["kscreen-doctor", *args], check=False)
+
+
+def _physical_outputs(outputs: list[dict]) -> list[str]:
+    return [
+        o["name"]
+        for o in outputs
+        if o.get("name") and not o["name"].startswith("Virtual-Sunshine-")
+    ]
+
+
+def handle_mode(
+    mode: str,
+    client_id: str = "default",
+    width: int | None = None,
+    height: int | None = None,
+    state_path: Path = DEFAULT_STATE_PATH,
+) -> None:
+    state = load_state(state_path)
+    outputs = get_outputs()
+    physical = _physical_outputs(outputs)
+
+    if not state["saved_physical"] and physical:
+        state["saved_physical"] = [
+            o["name"] for o in outputs if o.get("name") in physical and o.get("enabled", True)
+        ]
+
+    state["sessions"][client_id] = {
+        "mode": mode,
+        "width": width,
+        "height": height,
+    }
+
+    if mode == "host-only":
+        # Modo exclusivo: prevalece sobre sessões anteriores e apaga telas físicas.
+        state["active_exclusive"] = client_id
+        cmds = [f"output.{name}.disable" for name in physical]
+        apply_kscreen(cmds)
+    elif mode in ("expand", "virtual-new"):
+        # Modos cumulativos: não desativam outras telas; limpam exclusividade anterior se houver.
+        if state["active_exclusive"] and state["active_exclusive"] != client_id:
+            state["active_exclusive"] = None
+        cmds = [f"output.{name}.enable" for name in state["saved_physical"]]
+        apply_kscreen(cmds)
+    elif mode == "existing":
+        # Conecta na tela existente sem alterar topologia.
+        pass
+
+    save_state(state_path, state)
+
+
+def handle_restore(
+    client_id: str = "default",
+    state_path: Path = DEFAULT_STATE_PATH,
+) -> None:
+    state = load_state(state_path)
+    state["sessions"].pop(client_id, None)
+
+    if state["active_exclusive"] == client_id or not state["sessions"]:
+        state["active_exclusive"] = None
+        cmds = [f"output.{name}.enable" for name in state.get("saved_physical", [])]
+        apply_kscreen(cmds)
+
+    save_state(state_path, state)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Controle de modos de tela do Sunshine")
+    parser.add_argument("action", choices=["existing", "virtual-new", "expand", "host-only", "restore"])
+    parser.add_argument("--client", default=os.environ.get("SUNSHINE_CLIENT_NAME", "default"))
+    parser.add_argument("--width", type=int, default=None)
+    parser.add_argument("--height", type=int, default=None)
+    parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH)
+    args = parser.parse_args()
+
+    if args.action == "restore":
+        handle_restore(client_id=args.client, state_path=args.state)
+    else:
+        handle_mode(
+            args.action,
+            client_id=args.client,
+            width=args.width,
+            height=args.height,
+            state_path=args.state,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

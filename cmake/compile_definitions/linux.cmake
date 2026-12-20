@@ -343,6 +343,8 @@ include_directories(SYSTEM
 list(APPEND PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/linux/adb_tunnel.h"
         "${CMAKE_SOURCE_DIR}/src/platform/linux/adb_tunnel.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/linux/mic_receiver.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/linux/mic_receiver.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/linux/publish.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/linux/graphics.h"
         "${CMAKE_SOURCE_DIR}/src/platform/linux/graphics.cpp"

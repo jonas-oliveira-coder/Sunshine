@@ -534,6 +534,12 @@ namespace kwin {
         const bool has_non_normal_transform = (out_params->transform != WL_OUTPUT_TRANSFORM_NORMAL);
 
         if (display_mode == rtsp_stream::display_mode_e::extend_virtual && !unique_id.empty()) {
+          if (platf::kscreen::active_device_only_sessions() == 0) {
+            if (platf::kscreen::ensure_physical_outputs_enabled()) {
+              wl_display_roundtrip(wl_display);
+              wl_display_roundtrip(wl_display);
+            }
+          }
           if (auto saved = platf::kscreen::load_extended_layout(unique_id, platf::appdata() / "display_layouts.json")) {
             if (orientation_mismatch || has_non_normal_transform || (saved->rotation != 1 && w != h)) {
               saved->rotation = 1;

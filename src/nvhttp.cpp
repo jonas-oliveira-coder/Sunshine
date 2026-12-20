@@ -576,7 +576,17 @@ namespace nvhttp {
     launch_session->continuous_audio = util::from_view(get_arg(args, "continuousAudio", "0"));
     launch_session->gcmap = (int) util::from_view(get_arg(args, "gcmap", "0"));
     launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
-    launch_session->display_mode = parse_display_mode(get_arg(args, "displayMode", "extend_virtual"));
+    std::string_view requested_display_mode = get_arg(args, "displayMode", "");
+    if (requested_display_mode.empty()) {
+      const auto appid_str = std::to_string(launch_session->appid);
+      for (const auto &app : proc::proc.get_apps()) {
+        if (app.id == appid_str && !app.display_mode.empty()) {
+          requested_display_mode = app.display_mode;
+          break;
+        }
+      }
+    }
+    launch_session->display_mode = parse_display_mode(requested_display_mode.empty() ? "extend_virtual"sv : requested_display_mode);
     const auto target_session = util::from_view(get_arg(args, "targetSessionId", "0"));
     launch_session->target_session_id = target_session > 0 ? static_cast<uint32_t>(target_session) : 0;
 
