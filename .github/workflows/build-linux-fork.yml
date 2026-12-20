@@ -4,7 +4,17 @@ on:
   push:
     branches:
       - master
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional release tag (e.g. v1.0.0) in addition to latest'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
 
 jobs:
   build-fedora:
@@ -14,7 +24,7 @@ jobs:
     steps:
       - name: Install base tools in Fedora container
         run: |
-          dnf install -y git sudo ca-certificates findutils which procps-ng
+          dnf install -y git sudo ca-certificates findutils which procps-ng gh
           touch "$HOME/.bashrc"
 
       - name: Checkout
@@ -37,8 +47,9 @@ jobs:
         run: |
           ./build/tests/test_sunshine --gtest_filter="NvHttpDisplayModeTest.*:KScreenManagerTest.*:WaylandTransformTest.*:TouchTransformTest.*:UsbTunnelTest.*"
           python3 -m unittest tests/test_display_ctl.py -v
+          bash tests/test_install_sh.sh
 
-      - name: Package Portable Bundle
+      - name: Package Portable Bundle & Checksums
         run: |
           mkdir -p build/portable
           cp build/sunshine build/portable/sunshine
@@ -47,6 +58,7 @@ jobs:
           cp packaging/linux/99-sunshine-bazzite.rules build/portable/99-sunshine-bazzite.rules
           cp packaging/linux/install-portable.sh build/portable/install-portable.sh
           tar -czf build/sunshine-bazzite-portable.tar.gz -C build/portable .
+          (cd build && sha256sum sunshine-bazzite-portable.tar.gz *.rpm > SHA256SUMS.txt)
 
       - name: Upload Fedora RPM & Portable Artifacts
         uses: actions/upload-artifact@v4
@@ -55,3 +67,51 @@ jobs:
           path: |
             build/*.rpm
             build/sunshine-bazzite-portable.tar.gz
+            build/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_TAG="latest"
+          if gh release view "$RELEASE_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              build/sunshine-bazzite-portable.tar.gz \
+              build/SHA256SUMS.txt \
+              build/*.rpm \
+              --clobber -R "${{ github.repository }}"
+          else
+            gh release create "$RELEASE_TAG" \
+              build/sunshine-bazzite-portable.tar.gz \
+              build/SHA256SUMS.txt \
+              build/*.rpm \
+              --title "Sunshine Bazzite (Custom Fork)" \
+              --notes "Automated build from ${{ github.ref_name }} (${{ github.sha }})" \
+              -R "${{ github.repository }}"
+          fi
+
+          EXTRA_TAG=""
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            EXTRA_TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            EXTRA_TAG="${{ inputs.version }}"
+          fi
+
+          if [ -n "$EXTRA_TAG" ] && [ "$EXTRA_TAG" != "latest" ]; then
+            if gh release view "$EXTRA_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release upload "$EXTRA_TAG" \
+                build/sunshine-bazzite-portable.tar.gz \
+                build/SHA256SUMS.txt \
+                build/*.rpm \
+                --clobber -R "${{ github.repository }}"
+            else
+              gh release create "$EXTRA_TAG" \
+                build/sunshine-bazzite-portable.tar.gz \
+                build/SHA256SUMS.txt \
+                build/*.rpm \
+                --title "Sunshine Bazzite ${EXTRA_TAG}" \
+                --notes "Release ${EXTRA_TAG} (${{ github.sha }})" \
+                -R "${{ github.repository }}"
+            fi
+          fi
