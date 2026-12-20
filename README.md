@@ -60,6 +60,16 @@ This fork extends Sunshine with seamless multi-monitor session control, native t
 - **Native Multi-Touch & Rotation Compensation:** Routes touch events through `virtualhid` (`platf::touch_update`) instead of `abs_mouse` fallback, and tracks `wl_output::transform` for rotated touch and pen input.
 - **Hybrid Direct USB Connection (`adb_tunnel`):** Automatically detects ADB-connected Android devices and configures `adb reverse` (`47989`, `47984`, `48010`, `48015`) with a local TCP↔UDP bridge on `127.0.0.1:48015` for low-latency wired streaming.
 
+### 🚀 Universal Install / Update (Bazzite & Fedora)
+
+Install or update this fork without rebooting (user-space `~/.local/bin` + `udev` + `setcap` + `systemd --user`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jonas-oliveira-coder/Sunshine/master/install.sh | bash
+```
+
+Options: `--check-only` (validate system and permissions), `--version <tag>` (install a specific release), `--uninstall`.
+
 ## ℹ️ About
 
 Sunshine is a self-hosted game stream host for Moonlight.
