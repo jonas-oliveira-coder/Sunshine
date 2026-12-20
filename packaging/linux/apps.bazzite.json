@@ -31,7 +31,7 @@
     {
       "name": "Steam Big Picture",
       "image-path": "steam.png",
-      "cmd": "sh -c 'if pgrep -x steam >/dev/null; then steam -ifrunning steam://open/bigpicture; sleep 2; DISPLAY=${DISPLAY:-:0} xdotool search --onlyvisible --class steam windowactivate; else steam -bigpicture; fi'",
+      "cmd": "sunshine-steam-bigpicture",
       "auto-detach": true,
       "display-mode": "device_only"
     }

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+focus_steam_kwin() {
+  local js_file
+  js_file="$(mktemp /tmp/sunshine-focus-steam.XXXXXX.js)"
+  cat > "${js_file}" <<'EOF'
+const windows = workspace.windowList();
+let target = null;
+for (const w of windows) {
+  const cap = (w.caption || "");
+  if (cap.indexOf("Big Picture") !== -1) {
+    target = w;
+    break;
+  }
+}
+if (!target) {
+  for (const w of windows) {
+    const cls = (w.resourceClass || "").toLowerCase();
+    const cap = (w.caption || "");
+    if (cls.indexOf("steam") !== -1 && cap.length > 0 && cap !== "steamwebhelper") {
+      target = w;
+      break;
+    }
+  }
+}
+if (target) {
+  target.minimized = false;
+  workspace.activeWindow = target;
+}
+EOF
+  local plugin_name="sunshine_focus_steam_$$"
+  qdbus-qt6 org.kde.KWin /Scripting unloadScript "${plugin_name}" >/dev/null 2>&1 || true
+  if qdbus-qt6 org.kde.KWin /Scripting loadScript "${js_file}" "${plugin_name}" >/dev/null 2>&1; then
+    qdbus-qt6 org.kde.KWin /Scripting start >/dev/null 2>&1 || true
+    qdbus-qt6 org.kde.KWin /Scripting unloadScript "${plugin_name}" >/dev/null 2>&1 || true
+  fi
+  rm -f "${js_file}"
+}
+
+has_big_picture_window() {
+  DISPLAY="${DISPLAY:-:0}" xdotool search --onlyvisible --class "steam" 2>/dev/null | while read -r wid; do
+    if DISPLAY="${DISPLAY:-:0}" xdotool getwindowname "${wid}" 2>/dev/null | grep -qi "Big Picture"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if pgrep -x steam >/dev/null 2>&1; then
+  nohup steam -ifrunning steam://open/bigpicture >/dev/null 2>&1 &
+else
+  nohup steam -bigpicture >/dev/null 2>&1 &
+fi
+
+# Wait for Steam Big Picture window and focus it via KWin (also after device_only display switch)
+for _ in $(seq 1 12); do
+  sleep 0.5
+  if has_big_picture_window; then
+    focus_steam_kwin
+    sleep 0.5
+    focus_steam_kwin
+    exit 0
+  fi
+done
+
+# Fallback: focus any Steam window if Big Picture title wasn't matched
+focus_steam_kwin
+exit 0
