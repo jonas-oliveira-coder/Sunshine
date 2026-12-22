@@ -544,7 +544,9 @@ namespace platf::camera {
               }
               break;
             }
-            handle_client(client_fd, running_);
+            std::thread([this, client_fd]() {
+              handle_client(client_fd, running_);
+            }).detach();
           }
         });
       }
