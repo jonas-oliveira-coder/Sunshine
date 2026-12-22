@@ -398,7 +398,14 @@ namespace platf::camera {
         return avcodec_open2(ctx, codec, nullptr) >= 0;
       }
 
-      bool decode_to_yuyv(const uint8_t *jpeg, size_t len, int &out_w, int &out_h, std::vector<uint8_t> &yuyv) {
+      bool decode_to_yuyv(
+        const uint8_t *jpeg,
+        size_t len,
+        int rotation_degrees,
+        int &out_w,
+        int &out_h,
+        std::vector<uint8_t> &yuyv
+      ) {
         pkt->data = const_cast<uint8_t *>(jpeg);
         pkt->size = static_cast<int>(len);
         if (avcodec_send_packet(ctx, pkt) < 0) {
@@ -407,41 +414,99 @@ namespace platf::camera {
         if (avcodec_receive_frame(ctx, frame) < 0) {
           return false;
         }
-        out_w = frame->width;
-        out_h = frame->height;
-        if (out_w <= 0 || out_h <= 0) {
+        const int src_w = frame->width;
+        const int src_h = frame->height;
+        if (src_w <= 0 || src_h <= 0) {
           return false;
         }
 
-        if (!sws || sws_w != out_w || sws_h != out_h || sws_fmt != frame->format) {
+        const bool swap_dims = (rotation_degrees == 90 || rotation_degrees == 270);
+        out_w = swap_dims ? src_h : src_w;
+        out_h = swap_dims ? src_w : src_h;
+
+        if (!sws || sws_w != src_w || sws_h != src_h || sws_fmt != frame->format) {
           sws = sws_getCachedContext(
             sws,
-            out_w,
-            out_h,
+            src_w,
+            src_h,
             static_cast<AVPixelFormat>(frame->format),
-            out_w,
-            out_h,
+            src_w,
+            src_h,
             AV_PIX_FMT_YUYV422,
             SWS_FAST_BILINEAR,
             nullptr,
             nullptr,
             nullptr
           );
-          sws_w = out_w;
-          sws_h = out_h;
+          sws_w = src_w;
+          sws_h = src_h;
           sws_fmt = frame->format;
         }
         if (!sws) {
           return false;
         }
 
-        yuyv.resize(static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 2u);
-        uint8_t *dst_data[4] = {yuyv.data(), nullptr, nullptr, nullptr};
-        int dst_linesize[4] = {out_w * 2, 0, 0, 0};
-        sws_scale(sws, frame->data, frame->linesize, 0, out_h, dst_data, dst_linesize);
+        const size_t frame_bytes = static_cast<size_t>(src_w) * static_cast<size_t>(src_h) * 2u;
+        if (rotation_degrees == 0) {
+          yuyv.resize(frame_bytes);
+          uint8_t *dst_data[4] = {yuyv.data(), nullptr, nullptr, nullptr};
+          int dst_linesize[4] = {src_w * 2, 0, 0, 0};
+          sws_scale(sws, frame->data, frame->linesize, 0, src_h, dst_data, dst_linesize);
+        } else {
+          tmp_yuyv.resize(frame_bytes);
+          uint8_t *dst_data[4] = {tmp_yuyv.data(), nullptr, nullptr, nullptr};
+          int dst_linesize[4] = {src_w * 2, 0, 0, 0};
+          sws_scale(sws, frame->data, frame->linesize, 0, src_h, dst_data, dst_linesize);
+          rotate_yuyv(tmp_yuyv, src_w, src_h, rotation_degrees, yuyv);
+        }
         av_frame_unref(frame);
         return true;
       }
+
+      static void rotate_yuyv(const std::vector<uint8_t> &src, int w, int h, int deg, std::vector<uint8_t> &dst) {
+        dst.resize(src.size());
+        if (deg == 180) {
+          const int total_pairs = (w * h) / 2;
+          for (int i = 0; i < total_pairs; ++i) {
+            const int s = (total_pairs - 1 - i) * 4;
+            const int d = i * 4;
+            dst[d + 0] = src[s + 2];
+            dst[d + 1] = src[s + 1];
+            dst[d + 2] = src[s + 0];
+            dst[d + 3] = src[s + 3];
+          }
+          return;
+        }
+        // 90 or 270: rotate in 2x2 luma/chroma blocks
+        const int dw = h;
+        for (int y = 0; y < h; ++y) {
+          for (int x = 0; x < w; x += 2) {
+            const int s = (y * w + x) * 2;
+            const uint8_t y0 = src[s + 0];
+            const uint8_t u = src[s + 1];
+            const uint8_t y1 = src[s + 2];
+            const uint8_t v = src[s + 3];
+            const int nx0 = (deg == 90) ? (h - 1 - y) : y;
+            const int ny0 = (deg == 90) ? x : (w - 1 - x);
+            const int ny1 = (deg == 90) ? (x + 1) : (w - 2 - x);
+            const int d0 = (ny0 * dw + nx0) * 2;
+            const int d1 = (ny1 * dw + nx0) * 2;
+            if ((nx0 & 1) == 0) {
+              dst[d0 + 0] = y0;
+              dst[d0 + 1] = u;
+              dst[d1 + 0] = y1;
+              dst[d1 + 1] = u;
+            } else {
+              dst[d0 + 0] = y0;
+              dst[d0 + 1] = v;
+              dst[d1 + 0] = y1;
+              dst[d1 + 1] = v;
+            }
+          }
+        }
+      }
+
+      std::vector<uint8_t> tmp_yuyv;
 
       ~mjpeg_decoder_t() {
         if (sws) {
@@ -500,6 +565,12 @@ namespace platf::camera {
           BOOST_LOG(warning) << "camera_receiver: invalid frame header; closing client";
           break;
         }
+        const int rotation_degrees = static_cast<int>(
+          (static_cast<uint32_t>(header[8]) << 24) |
+          (static_cast<uint32_t>(header[9]) << 16) |
+          (static_cast<uint32_t>(header[10]) << 8) |
+          static_cast<uint32_t>(header[11])
+        );
         jpeg_buf.resize(*payload_len);
         if (!recv_exact(client_fd, jpeg_buf.data(), jpeg_buf.size(), running)) {
           break;
@@ -507,7 +578,7 @@ namespace platf::camera {
 
         int w = 0;
         int h = 0;
-        if (!decoder.decode_to_yuyv(jpeg_buf.data(), jpeg_buf.size(), w, h, yuyv_buf)) {
+        if (!decoder.decode_to_yuyv(jpeg_buf.data(), jpeg_buf.size(), rotation_degrees, w, h, yuyv_buf)) {
           continue;
         }
 
