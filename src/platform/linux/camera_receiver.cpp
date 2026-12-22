@@ -207,7 +207,7 @@ namespace platf::camera {
           stream_,
           PW_DIRECTION_OUTPUT,
           PW_ID_ANY,
-          static_cast<pw_stream_flags>(PW_STREAM_FLAG_ALLOC_BUFFERS | PW_STREAM_FLAG_MAP_BUFFERS),
+          static_cast<pw_stream_flags>(PW_STREAM_FLAG_DRIVER | PW_STREAM_FLAG_MAP_BUFFERS),
           params,
           1
         );
@@ -231,9 +231,11 @@ namespace platf::camera {
           std::lock_guard<std::mutex> lock(frame_mutex_);
           latest_frame_ = yuyv;
         }
-        pw_thread_loop_lock(loop_);
-        queue_one_locked();
-        pw_thread_loop_unlock(loop_);
+        if (streaming_.load()) {
+          pw_thread_loop_lock(loop_);
+          pw_stream_trigger_process(stream_);
+          pw_thread_loop_unlock(loop_);
+        }
       }
 
       ~pw_camera_source_t() {
@@ -251,9 +253,12 @@ namespace platf::camera {
       }
 
     private:
-      static void on_state_changed(void *userdata, enum pw_stream_state /*old*/, enum pw_stream_state state, const char * /*error*/) {
+      static void on_state_changed(void *userdata, enum pw_stream_state old, enum pw_stream_state state, const char *error) {
         auto *self = static_cast<pw_camera_source_t *>(userdata);
         self->streaming_.store(state == PW_STREAM_STATE_STREAMING);
+        BOOST_LOG(info) << "camera_receiver: PipeWire state " << pw_stream_state_as_string(old)
+                        << " -> " << pw_stream_state_as_string(state)
+                        << (error ? (std::string(" (") + error + ")") : "");
       }
 
       static void on_param_changed(void *userdata, uint32_t id, const struct spa_pod *param) {
@@ -277,10 +282,13 @@ namespace platf::camera {
           SPA_POD_Int(static_cast<int32_t>(frame_bytes)),
           SPA_PARAM_BUFFERS_stride,
           SPA_POD_Int(self->width_ * 2),
+          SPA_PARAM_BUFFERS_align,
+          SPA_POD_Int(16),
           SPA_PARAM_BUFFERS_dataType,
           SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr))
         ));
         pw_stream_update_params(self->stream_, params, 1);
+        BOOST_LOG(info) << "camera_receiver: PipeWire negotiated SPA_PARAM_Buffers (" << frame_bytes << " bytes)";
       }
 
       static void on_process(void *userdata) {
@@ -319,11 +327,15 @@ namespace platf::camera {
         spa_buf->datas[0].chunk->stride = width_ * 2;
         spa_buf->datas[0].chunk->size = copy_size;
         pw_stream_queue_buffer(stream_, pw_buf);
+        if (!logged_first_frame_.exchange(true)) {
+          BOOST_LOG(info) << "camera_receiver: pushed first PipeWire video frame (" << copy_size << " bytes)";
+        }
       }
 
       pw_thread_loop *loop_ {nullptr};
       pw_stream *stream_ {nullptr};
       std::atomic<bool> streaming_ {false};
+      std::atomic<bool> logged_first_frame_ {false};
       std::mutex frame_mutex_;
       std::vector<uint8_t> latest_frame_;
       int width_ {640};
