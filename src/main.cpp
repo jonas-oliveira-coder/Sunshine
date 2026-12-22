@@ -20,6 +20,7 @@
 #ifdef __linux__
   #include "platform/common.h"
   #include "platform/linux/adb_tunnel.h"
+  #include "platform/linux/camera_receiver.h"
   #include "platform/linux/mic_receiver.h"
   #include "platform/linux/graphics.h"
   #include "platform/linux/kscreen_manager.h"
@@ -493,6 +494,7 @@ int main(int argc, char *argv[]) {
 #ifdef __linux__
   std::unique_ptr<platf::deinit_t> adb_tunnel = platf::adb::start();
   std::unique_ptr<platf::deinit_t> mic_receiver = platf::mic::start();
+  std::unique_ptr<platf::deinit_t> camera_receiver = platf::camera::start();
 #endif
 
   std::unique_ptr<platf::deinit_t> upnp_unmap;

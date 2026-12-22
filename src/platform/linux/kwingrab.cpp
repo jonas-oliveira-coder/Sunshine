@@ -544,12 +544,21 @@ namespace kwin {
             if (orientation_mismatch || has_non_normal_transform || (saved->rotation != 1 && w != h)) {
               saved->rotation = 1;
             }
+            const auto current_outputs = platf::kscreen::query_kscreen_outputs();
+            if (!current_outputs.empty()) {
+              const auto [safe_x, safe_y] = platf::kscreen::compute_contiguous_position(current_outputs, out_params->name, *saved);
+              saved->x = safe_x;
+              saved->y = safe_y;
+            }
             if (platf::kscreen::apply_output_state(out_params->name, *saved)) {
               wl_display_roundtrip(wl_display);
               wl_display_roundtrip(wl_display);
             }
-          } else if (orientation_mismatch || has_non_normal_transform) {
-            if (platf::kscreen::reset_output_rotation(out_params->name)) {
+          } else {
+            if (orientation_mismatch || has_non_normal_transform) {
+              platf::kscreen::reset_output_rotation(out_params->name);
+            }
+            if (platf::kscreen::ensure_virtual_output_contiguous(out_params->name)) {
               wl_display_roundtrip(wl_display);
               wl_display_roundtrip(wl_display);
             }
@@ -561,8 +570,11 @@ namespace kwin {
             wl_display_roundtrip(wl_display);
             wl_display_roundtrip(wl_display);
           }
-        } else if (orientation_mismatch || has_non_normal_transform) {
-          if (platf::kscreen::reset_output_rotation(out_params->name)) {
+        } else {
+          if (orientation_mismatch || has_non_normal_transform) {
+            platf::kscreen::reset_output_rotation(out_params->name);
+          }
+          if (platf::kscreen::ensure_virtual_output_contiguous(out_params->name)) {
             wl_display_roundtrip(wl_display);
             wl_display_roundtrip(wl_display);
           }

@@ -345,6 +345,8 @@ list(APPEND PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/linux/adb_tunnel.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/linux/mic_receiver.h"
         "${CMAKE_SOURCE_DIR}/src/platform/linux/mic_receiver.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/linux/camera_receiver.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/linux/camera_receiver.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/linux/publish.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/linux/graphics.h"
         "${CMAKE_SOURCE_DIR}/src/platform/linux/graphics.cpp"

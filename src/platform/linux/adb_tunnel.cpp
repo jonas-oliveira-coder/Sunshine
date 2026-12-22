@@ -39,7 +39,7 @@ using namespace std::literals;
 
 namespace platf::adb {
   namespace {
-    constexpr std::array<uint16_t, 5> kAdbReversePorts {47989, 47984, 48010, 48015, 48016};
+    constexpr std::array<uint16_t, 6> kAdbReversePorts {47989, 47984, 48010, 48015, 48016, 48017};
     constexpr std::array<uint16_t, 3> kUdpChannels {kChannelVideo, kChannelControl, kChannelAudio};
     constexpr auto kAdbPollInterval = 3s;
     constexpr int kAdbCommandTimeoutMs = 2000;

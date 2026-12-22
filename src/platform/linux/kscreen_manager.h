@@ -64,13 +64,32 @@ namespace platf::kscreen {
   );
 
   /**
-   * @brief Compute the rightmost edge (`max(x + width)`) among still-enabled physical outputs
+   * @brief Compute the rightmost edge (`max(x + logical_width)`) among still-enabled physical outputs
    * so a virtual output can be placed without overlapping `0,0` or mirroring a physical screen.
    */
   int compute_non_overlapping_x(
     const std::vector<kscreen_output_info_t> &outputs,
     std::string_view virtual_output_name
   );
+
+  /**
+   * @brief Compute a contiguous, non-overlapping `(x, y)` position for `virtual_output_name`.
+   *
+   * If `proposed` already touches at least one enabled physical output without overlapping any,
+   * returns `{proposed.x, proposed.y}`. Otherwise snaps to `{max_right, anchor_y}` of the
+   * rightmost enabled physical output so KDE KScreen never sees overlaps or gaps.
+   */
+  std::pair<int, int> compute_contiguous_position(
+    const std::vector<kscreen_output_info_t> &outputs,
+    std::string_view virtual_output_name,
+    const kscreen_output_state_t &proposed
+  );
+
+  /**
+   * @brief Ensure a virtual output is positioned contiguously without overlapping or leaving a gap
+   * relative to enabled physical outputs via `kscreen-doctor`.
+   */
+  bool ensure_virtual_output_contiguous(const std::string &output_name);
 
   /**
    * @brief Find the state of a named output in parsed `kscreen-doctor -j` results.

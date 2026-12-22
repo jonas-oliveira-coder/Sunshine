@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -366,6 +367,20 @@ namespace platf::kscreen {
     return physical;
   }
 
+  namespace {
+    int logical_dimension(int px, double scale) {
+      if (px <= 0) {
+        return 0;
+      }
+      const double safe_scale = (scale > 0.0) ? scale : 1.0;
+      return static_cast<int>(std::lround(static_cast<double>(px) / safe_scale));
+    }
+
+    bool is_virtual_sunshine_name(std::string_view name) {
+      return name.starts_with("Sunshine-") || name.starts_with("Virtual-Sunshine-");
+    }
+  }  // namespace
+
   int compute_non_overlapping_x(
     const std::vector<kscreen_output_info_t> &outputs,
     std::string_view virtual_output_name
@@ -379,17 +394,117 @@ namespace platf::kscreen {
       if (
         out.name == virtual_output_name ||
         out.name == resolved_vname ||
-        out.name.starts_with("Sunshine-") ||
-        out.name.starts_with("Virtual-Sunshine-")
+        is_virtual_sunshine_name(out.name)
       ) {
         continue;
       }
-      const int right = out.state.x + out.width;
+      const int right = out.state.x + logical_dimension(out.width, out.state.scale);
       if (right > max_right) {
         max_right = right;
       }
     }
     return max_right;
+  }
+
+  std::pair<int, int> compute_contiguous_position(
+    const std::vector<kscreen_output_info_t> &outputs,
+    std::string_view virtual_output_name,
+    const kscreen_output_state_t &proposed
+  ) {
+    const std::string resolved_vname = resolve_output_name(outputs, virtual_output_name);
+    int vw = 1920;
+    int vh = 1080;
+    for (const auto &out : outputs) {
+      if (out.name == virtual_output_name || out.name == resolved_vname) {
+        const int lw = logical_dimension(out.width, out.state.scale);
+        const int lh = logical_dimension(out.height, out.state.scale);
+        if (lw > 0 && lh > 0) {
+          vw = lw;
+          vh = lh;
+        }
+        break;
+      }
+    }
+
+    bool has_physical = false;
+    bool overlaps = false;
+    bool touches = false;
+    int best_right = 0;
+    int anchor_y = 0;
+
+    for (const auto &out : outputs) {
+      if (!out.connected || !out.enabled) {
+        continue;
+      }
+      if (
+        out.name == virtual_output_name ||
+        out.name == resolved_vname ||
+        is_virtual_sunshine_name(out.name)
+      ) {
+        continue;
+      }
+      const int ox = out.state.x;
+      const int oy = out.state.y;
+      const int ow = logical_dimension(out.width, out.state.scale);
+      const int oh = logical_dimension(out.height, out.state.scale);
+      if (ow <= 0 || oh <= 0) {
+        continue;
+      }
+
+      if (!has_physical || (ox + ow) > best_right) {
+        best_right = ox + ow;
+        anchor_y = oy;
+      }
+      has_physical = true;
+
+      const int px = proposed.x;
+      const int py = proposed.y;
+      const bool x_overlap = (px < ox + ow) && (px + vw > ox);
+      const bool y_overlap = (py < oy + oh) && (py + vh > oy);
+      if (x_overlap && y_overlap) {
+        overlaps = true;
+      }
+
+      const bool x_touch = (px == ox + ow) || (px + vw == ox);
+      const bool y_touch = (py == oy + oh) || (py + vh == oy);
+      if ((x_touch && y_overlap) || (y_touch && x_overlap)) {
+        touches = true;
+      }
+    }
+
+    if (!has_physical) {
+      return {proposed.x, proposed.y};
+    }
+    if (!overlaps && touches) {
+      return {proposed.x, proposed.y};
+    }
+    return {best_right, anchor_y};
+  }
+
+  bool ensure_virtual_output_contiguous(const std::string &output_name) {
+    if (output_name.empty()) {
+      return false;
+    }
+    const auto outputs = query_kscreen_outputs();
+    if (outputs.empty()) {
+      return false;
+    }
+    const std::string resolved_name = resolve_output_name(outputs, output_name);
+    const auto current = find_output_state(outputs, resolved_name);
+    const kscreen_output_state_t proposed = current.value_or(kscreen_output_state_t {});
+    const auto [target_x, target_y] = compute_contiguous_position(outputs, resolved_name, proposed);
+
+    if (current.has_value() && current->x == target_x && current->y == target_y) {
+      return true;
+    }
+
+    BOOST_LOG(info) << "kscreen_manager: positioning " << resolved_name
+                    << " to " << target_x << "," << target_y << " to avoid overlap/gap";
+    if (run_kscreen_doctor({"output." + resolved_name + ".position." + std::to_string(target_x) + "," + std::to_string(target_y)}) != 0) {
+      BOOST_LOG(warning) << "kscreen_manager: failed to reposition " << resolved_name;
+      return false;
+    }
+    return true;
   }
 
   std::optional<kscreen_output_state_t> find_output_state(

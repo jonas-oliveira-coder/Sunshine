@@ -295,7 +295,34 @@ TEST(KScreenManagerTest, FilterExcludesVirtualOutputsAndComputesNonOverlappingX)
   EXPECT_EQ(phys[0], "DP-9");
   EXPECT_EQ(phys[1], "eDP-1");
 
-  EXPECT_EQ(platf::kscreen::compute_non_overlapping_x(parsed, "Virtual-Sunshine-e9cb8efd"), 768 + 1920);
+  EXPECT_EQ(platf::kscreen::compute_non_overlapping_x(parsed, "Virtual-Sunshine-e9cb8efd"), 768 + 1536);
+
+  // Virtual-Sunshine at 0,0 overlaps DP-9 -> must snap to rightmost physical edge (2304, 225)
+  const auto snapped = platf::kscreen::compute_contiguous_position(
+    parsed,
+    "Virtual-Sunshine-e9cb8efd",
+    platf::kscreen::kscreen_output_state_t {0, 0, 1, 1.0, 1}
+  );
+  EXPECT_EQ(snapped.first, 2304);
+  EXPECT_EQ(snapped.second, 225);
+
+  // Already touching eDP-1 on the right without overlap -> keep proposed position
+  const auto kept = platf::kscreen::compute_contiguous_position(
+    parsed,
+    "Virtual-Sunshine-e9cb8efd",
+    platf::kscreen::kscreen_output_state_t {2304, 225, 1, 1.0, 1}
+  );
+  EXPECT_EQ(kept.first, 2304);
+  EXPECT_EQ(kept.second, 225);
+
+  // Disconnected with a gap (e.g. x=3000) -> snap back to 2304, 225
+  const auto closed_gap = platf::kscreen::compute_contiguous_position(
+    parsed,
+    "Virtual-Sunshine-e9cb8efd",
+    platf::kscreen::kscreen_output_state_t {3000, 225, 1, 1.0, 1}
+  );
+  EXPECT_EQ(closed_gap.first, 2304);
+  EXPECT_EQ(closed_gap.second, 225);
 }
 
 #endif
