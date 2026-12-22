@@ -176,6 +176,7 @@ namespace platf::camera {
         static const pw_stream_events events = {
           .version = PW_VERSION_STREAM_EVENTS,
           .state_changed = &pw_camera_source_t::on_state_changed,
+          .param_changed = &pw_camera_source_t::on_param_changed,
           .process = &pw_camera_source_t::on_process,
         };
 
@@ -206,7 +207,7 @@ namespace platf::camera {
           stream_,
           PW_DIRECTION_OUTPUT,
           PW_ID_ANY,
-          static_cast<pw_stream_flags>(PW_STREAM_FLAG_DRIVER | PW_STREAM_FLAG_MAP_BUFFERS),
+          static_cast<pw_stream_flags>(PW_STREAM_FLAG_ALLOC_BUFFERS | PW_STREAM_FLAG_MAP_BUFFERS),
           params,
           1
         );
@@ -253,6 +254,33 @@ namespace platf::camera {
       static void on_state_changed(void *userdata, enum pw_stream_state /*old*/, enum pw_stream_state state, const char * /*error*/) {
         auto *self = static_cast<pw_camera_source_t *>(userdata);
         self->streaming_.store(state == PW_STREAM_STATE_STREAMING);
+      }
+
+      static void on_param_changed(void *userdata, uint32_t id, const struct spa_pod *param) {
+        auto *self = static_cast<pw_camera_source_t *>(userdata);
+        if (!param || id != SPA_PARAM_Format) {
+          return;
+        }
+        uint8_t pod_buf[1024];
+        spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
+        const uint32_t frame_bytes = static_cast<uint32_t>(self->width_) * static_cast<uint32_t>(self->height_) * 2u;
+        const spa_pod *params[1];
+        params[0] = static_cast<const spa_pod *>(spa_pod_builder_add_object(
+          &b,
+          SPA_TYPE_OBJECT_ParamBuffers,
+          SPA_PARAM_Buffers,
+          SPA_PARAM_BUFFERS_buffers,
+          SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
+          SPA_PARAM_BUFFERS_blocks,
+          SPA_POD_Int(1),
+          SPA_PARAM_BUFFERS_size,
+          SPA_POD_Int(static_cast<int32_t>(frame_bytes)),
+          SPA_PARAM_BUFFERS_stride,
+          SPA_POD_Int(self->width_ * 2),
+          SPA_PARAM_BUFFERS_dataType,
+          SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr))
+        ));
+        pw_stream_update_params(self->stream_, params, 1);
       }
 
       static void on_process(void *userdata) {
