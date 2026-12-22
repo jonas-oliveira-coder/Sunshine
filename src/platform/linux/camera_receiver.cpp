@@ -198,7 +198,7 @@ namespace platf::camera {
         spa_video_info_raw video_info {};
         video_info.format = SPA_VIDEO_FORMAT_YUY2;
         video_info.size = SPA_RECTANGLE(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
-        video_info.framerate = SPA_FRACTION(30, 1);
+        video_info.framerate = SPA_FRACTION(60, 1);
 
         const spa_pod *params[1];
         params[0] = spa_format_video_raw_build(&b, SPA_PARAM_EnumFormat, &video_info);
