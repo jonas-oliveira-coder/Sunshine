@@ -7,6 +7,8 @@
 // standard includes
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 // local includes
@@ -31,6 +33,12 @@ namespace platf::adb {
    * @return true if the frame header is valid and the full payload is present.
    */
   bool decode_udp_frame(const std::vector<uint8_t> &frame, uint16_t &channel_id, std::vector<uint8_t> &payload);
+
+  /**
+   * @brief Parse `adb devices -l` output and return only ready physical USB device serials,
+   * ignoring wireless/TCP/VPN ADB connections (such as `ip:port` or `._adb-tls-`).
+   */
+  std::vector<std::string> parse_ready_usb_devices(std::string_view devices_output);
 
   /**
    * @brief Start the background ADB reverse monitor and local TCP<->UDP bridge.

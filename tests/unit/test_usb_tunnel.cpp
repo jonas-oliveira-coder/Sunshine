@@ -48,4 +48,17 @@ TEST(UsbTunnelTest, EncodesAndDecodesEmptyPayloadAndAllChannels) {
   }
 }
 
+TEST(UsbTunnelTest, FiltersOutWirelessAndVpnAdbDevices) {
+  constexpr const char *adb_output =
+    "List of devices attached\n"
+    "99ed585f063fca23       device usb:3-2 product:matisse3g model:SM_T531 device:matisse3g transport_id:1\n"
+    "100.94.199.82:38877    device product:dm1qxxx model:SM_S911B device:dm1q transport_id:4\n"
+    "adb-RXCX3006QCX-flwumT._adb-tls-connect._tcp\tdevice product:dm1qxxx model:SM_S911B transport_id:5\n"
+    "RXCX3006QCX            offline usb:6-1 transport_id:3\n";
+
+  const auto usb_serials = platf::adb::parse_ready_usb_devices(adb_output);
+  ASSERT_EQ(usb_serials.size(), 1U);
+  EXPECT_EQ(usb_serials[0], "99ed585f063fca23");
+}
+
 #endif

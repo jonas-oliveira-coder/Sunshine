@@ -210,30 +210,6 @@ namespace platf::adb {
       return !timed_out_or_stopped && waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     }
 
-    std::vector<std::string> parse_ready_devices(const std::string &devices_output) {
-      std::vector<std::string> serials;
-      std::istringstream iss(devices_output);
-      std::string line;
-      while (std::getline(iss, line)) {
-        if (line.empty() || line.rfind("List of devices", 0) == 0) {
-          continue;
-        }
-        auto tab_pos = line.find('\t');
-        if (tab_pos == std::string::npos || tab_pos == 0) {
-          continue;
-        }
-        std::string serial = line.substr(0, tab_pos);
-        std::string state = line.substr(tab_pos + 1);
-        while (!state.empty() && (state.back() == '\r' || state.back() == ' ')) {
-          state.pop_back();
-        }
-        if (state == "device") {
-          serials.push_back(std::move(serial));
-        }
-      }
-      return serials;
-    }
-
     void adb_monitor_loop(std::stop_token stop) {
       std::set<std::string> configured_serials;
       std::mutex wait_mutex;
@@ -243,8 +219,8 @@ namespace platf::adb {
         std::string adb_path = find_adb_executable();
         if (!adb_path.empty()) {
           std::string devices_out;
-          if (run_adb_command(adb_path, {"devices"}, devices_out, stop)) {
-            std::vector<std::string> ready_serials = parse_ready_devices(devices_out);
+          if (run_adb_command(adb_path, {"devices", "-l"}, devices_out, stop)) {
+            std::vector<std::string> ready_serials = parse_ready_usb_devices(devices_out);
             std::set<std::string> ready_set(ready_serials.begin(), ready_serials.end());
 
             for (auto it = configured_serials.begin(); it != configured_serials.end();) {
@@ -644,6 +620,45 @@ namespace platf::adb {
     channel_id = ch;
     payload.assign(frame.begin() + kFrameHeaderSize, frame.begin() + kFrameHeaderSize + len);
     return true;
+  }
+
+  std::vector<std::string> parse_ready_usb_devices(std::string_view devices_output) {
+    std::vector<std::string> serials;
+    std::istringstream iss {std::string(devices_output)};
+    std::string line;
+    while (std::getline(iss, line)) {
+      if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+      }
+      if (line.empty() || line.rfind("List of devices", 0) == 0) {
+        continue;
+      }
+      std::istringstream line_ss(line);
+      std::string serial;
+      std::string state;
+      if (!(line_ss >> serial >> state) || state != "device") {
+        continue;
+      }
+      // Reject network/wireless/VPN ADB endpoints (e.g. 100.94.199.82:38877 or *_adb-tls-connect._tcp)
+      if (serial.find(':') != std::string::npos || serial.find("._adb-tls-") != std::string::npos) {
+        continue;
+      }
+      bool has_extra_metadata = false;
+      bool has_usb_transport = false;
+      std::string token;
+      while (line_ss >> token) {
+        has_extra_metadata = true;
+        if (token.rfind("usb:", 0) == 0) {
+          has_usb_transport = true;
+          break;
+        }
+      }
+      if (has_extra_metadata && !has_usb_transport) {
+        continue;
+      }
+      serials.push_back(std::move(serial));
+    }
+    return serials;
   }
 
   std::unique_ptr<platf::deinit_t> start() {
