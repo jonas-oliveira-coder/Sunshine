@@ -13,11 +13,7 @@ name: Update docs
 permissions: {}
 
 on:
-  release:
-    types:
-      - created
-      - edited
-      - deleted
+  workflow_dispatch:
 
 concurrency:
   group: "${{ github.workflow }}-${{ github.event.release.tag_name }}"

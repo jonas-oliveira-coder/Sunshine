@@ -11,9 +11,7 @@ name: Update Winget repo
 permissions: {}
 
 on:
-  release:
-    types:
-      - released
+  workflow_dispatch:
 
 concurrency:
   group: "${{ github.workflow }}-${{ github.event.release.tag_name }}"

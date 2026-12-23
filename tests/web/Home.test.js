@@ -32,10 +32,10 @@ async function mountHome(platform, { developmentVersion = true, licensed = true,
     if (url === './api/logs') {
       return { text: async () => '' }
     }
-    if (url === 'https://api.github.com/repos/SunshineStream/Sunshine/releases/latest') {
+    if (url === 'https://api.github.com/repos/jonas-oliveira-coder/Sunshine/releases/latest') {
       return { json: async () => ({ tag_name: 'v2026.927.1200' }) }
     }
-    if (url === 'https://api.github.com/repos/SunshineStream/Sunshine/releases') {
+    if (url === 'https://api.github.com/repos/jonas-oliveira-coder/Sunshine/releases') {
       return { json: async () => [{ tag_name: 'v2026.927.1200', prerelease: true }] }
     }
     throw new Error(`Unexpected fetch: ${url}`)
@@ -111,6 +111,38 @@ describe('development broker home notice', () => {
     const wrapper = await mountHome('macos', { gamepadDriver: 'none' })
 
     expect(wrapper.find('.alert.my-4').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('mounts cleanly when no prereleases exist on the fork repository', async () => {
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      if (url === './api/config') {
+        return { json: async () => ({ platform: 'linux', controller: 'enabled', gamepad_driver: '', version: '2026.1223.1' }) }
+      }
+      if (url === './api/permissions') {
+        return { json: async () => ({ permissions: [] }) }
+      }
+      if (url === './api/logs') {
+        return { text: async () => '' }
+      }
+      if (url === 'https://api.github.com/repos/jonas-oliveira-coder/Sunshine/releases/latest') {
+        return { json: async () => ({ tag_name: 'v2026.1223.1' }) }
+      }
+      if (url === 'https://api.github.com/repos/jonas-oliveira-coder/Sunshine/releases') {
+        return { json: async () => [] }
+      }
+      throw new Error(`Unexpected fetch: ${url}`)
+    }))
+
+    const wrapper = mount(Home, {
+      global: {
+        mocks: { $t: key => key },
+        stubs: { RouterLink: true },
+      },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Version 2026.1223.1')
+    expect(wrapper.vm.preReleaseVersion).toBeNull()
     wrapper.unmount()
   })
 })

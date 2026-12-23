@@ -44,7 +44,8 @@ pass "checksum mismatch aborts safely"
 (cd "${TMP_WORK}" && sha256sum sunshine-bazzite-x86_64.AppImage > SHA256SUMS.txt)
 printf 'legacy-fork\n' > "${FAKE_HOME}/.local/bin/sunshine-fork"
 printf '[Unit]\n' > "${FAKE_HOME}/.config/systemd/user/sunshine-fork.service"
-mkdir -p "${FAKE_HOME}/.config/sunshine"
+mkdir -p "${FAKE_HOME}/.config/sunshine" "${FAKE_HOME}/.config/autostart"
+printf '[Desktop Entry]\nName=Sunshine\n' > "${FAKE_HOME}/.config/autostart/sunshine.desktop"
 printf '{"custom":true}\n' > "${FAKE_HOME}/.config/sunshine/apps.json"
 
 HOME="${FAKE_HOME}" "${INSTALL_SH}" --local-bundle "${BUNDLE_FILE}" --checksum-file "${TMP_WORK}/SHA256SUMS.txt" --skip-system --yes >/dev/null || fail "valid local-bundle install failed"
@@ -52,6 +53,7 @@ HOME="${FAKE_HOME}" "${INSTALL_SH}" --local-bundle "${BUNDLE_FILE}" --checksum-f
 [ ! -e "${FAKE_HOME}/.local/opt/sunshine" ] || fail "legacy ~/.local/opt/sunshine not removed"
 [ ! -e "${FAKE_HOME}/.local/bin/sunshine" ] || fail "legacy ~/.local/bin/sunshine not removed"
 [ ! -e "${FAKE_HOME}/.local/bin/sunshine-fork" ] || fail "legacy ~/.local/bin/sunshine-fork not removed"
+[ ! -e "${FAKE_HOME}/.config/autostart/sunshine.desktop" ] || fail "legacy autostart sunshine.desktop not removed"
 [ ! -e "${FAKE_HOME}/.config/systemd/user/sunshine-fork.service" ] || fail "legacy sunshine-fork.service not removed"
 [ -x "${FAKE_HOME}/.local/bin/sunshine.AppImage" ] || fail "sunshine.AppImage not installed"
 grep -q "X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1;" "${FAKE_HOME}/.local/share/applications/dev.lizardbyte.app.Sunshine.desktop" || fail "desktop file missing KDE interface"

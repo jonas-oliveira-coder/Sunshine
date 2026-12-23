@@ -3,10 +3,7 @@ name: CI-Release
 permissions: {}
 
 on:
-  release:
-    types:
-      - prereleased
-      - released
+  workflow_dispatch:
 
 concurrency:
   group: "_${{ github.workflow }}-${{ github.ref }}"

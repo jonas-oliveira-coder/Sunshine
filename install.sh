@@ -209,6 +209,8 @@ cleanup_legacy_install() {
     systemctl --user disable --now sunshine.service 2>/dev/null || true
     systemctl --user disable --now "app-${APP_ID}.service" 2>/dev/null || true
     pkill -f '/\.local/opt/sunshine/bin/sunshine' 2>/dev/null || true
+    pkill -f 'sunshine\.AppImage' 2>/dev/null || true
+    pkill -f 'sunshine-bazzite-x86_64\.AppImage' 2>/dev/null || true
     if command -v flatpak >/dev/null 2>&1; then
       flatpak uninstall --user -y "${APP_ID}" 2>/dev/null || true
     fi
@@ -220,6 +222,7 @@ cleanup_legacy_install() {
     "${BIN_DIR}/sunshine-fork" \
     "${BIN_DIR}/sunshine-display-ctl" \
     "${BIN_DIR}/sunshine-steam-bigpicture" \
+    "${HOME}/.config/autostart/sunshine.desktop" \
     "${APPLICATIONS_DIR}/sunshine.desktop" \
     "${SYSTEMD_DIR}/sunshine-fork.service" \
     "${SYSTEMD_DIR}/sunshine.service"

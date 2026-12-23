@@ -820,14 +820,37 @@ namespace system_tray {
   }
 
   void run_tray_until_exit(const std::shared_ptr<safe::event_t<bool>> &shutdown_event) {
-    if (!tray_initialized_state().load()) {
-      BOOST_LOG(info) << "System tray is unavailable; continuing without it"sv;
-      shutdown_event->view();
+    if (shutdown_event && shutdown_event->peek()) {
+      end_tray();
       return;
     }
 
-    while (process_tray_events() == 0);
-    shutdown_event->raise(true);
+    if (!tray_initialized_state().load()) {
+      BOOST_LOG(info) << "System tray is unavailable; continuing without it"sv;
+      if (shutdown_event) {
+        shutdown_event->view();
+      }
+      return;
+    }
+
+    std::jthread shutdown_watcher;
+    if (shutdown_event) {
+      shutdown_watcher = std::jthread([shutdown_event](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+          if (shutdown_event->peek()) {
+            end_tray();
+            return;
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+      });
+    }
+
+    while ((!shutdown_event || !shutdown_event->peek()) && process_tray_events() == 0);
+    shutdown_watcher.request_stop();
+    if (shutdown_event) {
+      shutdown_event->raise(true);
+    }
   }
 
   int end_tray() {

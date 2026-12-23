@@ -20,7 +20,36 @@ env:
   APP_ID: dev.lizardbyte.app.Sunshine
 
 jobs:
+  compute-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Compute release version and tag
+        id: ver
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+            VERSION="${REF_NAME#v}"
+          elif [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+            TAG="v${VERSION}"
+          else
+            VERSION="$(date -u +%Y.%m%d).${RUN_NUMBER}"
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Computed version=${VERSION} tag=${TAG}"
+
   test-and-lint:
+    needs: [compute-version]
     runs-on: ubuntu-latest
     container:
       image: fedora:43
@@ -38,18 +67,19 @@ jobs:
       - name: Build Sunshine & Run Unit Tests
         env:
           BRANCH: ${{ github.ref_name }}
-          BUILD_VERSION: "0.0.0-fork"
+          BUILD_VERSION: ${{ needs.compute-version.outputs.version }}
           COMMIT: ${{ github.sha }}
         run: |
           chmod +x ./scripts/linux_build.sh
           ./scripts/linux_build.sh \
             --publisher-name="jonas-oliveira-coder" \
             --skip-cleanup
-          ./build/tests/test_sunshine --gtest_filter="NvHttpDisplayModeTest.*:KScreenManagerTest.*:WaylandTransformTest.*:TouchTransformTest.*:UsbTunnelTest.*:ProcessTest.PrepareCommand:ProcessTest.IsFlatpakBundledHelper"
+          ./build/tests/test_sunshine --gtest_filter="NvHttpDisplayModeTest.*:KScreenManagerTest.*:WaylandTransformTest.*:TouchTransformTest.*:UsbTunnelTest.*:ProcessTest.PrepareCommand:ProcessTest.IsFlatpakBundledHelper:SystemTrayTest.ExitsPromptlyWhenShutdownEventRaised"
           python3 -m unittest tests/test_display_ctl.py -v
           bash tests/test_install_sh.sh
 
   build-appimage:
+    needs: [compute-version]
     runs-on: ubuntu-22.04
     steps:
       - name: Free disk space
@@ -81,7 +111,7 @@ jobs:
       - name: Build Sunshine for AppImage
         env:
           BRANCH: ${{ github.ref_name }}
-          BUILD_VERSION: ${{ inputs.version || '0.0.0-fork' }}
+          BUILD_VERSION: ${{ needs.compute-version.outputs.version }}
           COMMIT: ${{ github.sha }}
         run: |
           chmod +x ./scripts/linux_build.sh
@@ -127,6 +157,8 @@ jobs:
 
           mv Sunshine*.AppImage ../artifacts/sunshine-bazzite-x86_64.AppImage
           chmod +x ../artifacts/sunshine-bazzite-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ../artifacts/sunshine-bazzite-x86_64.AppImage --version
+          APPIMAGE_EXTRACT_AND_RUN=1 ../artifacts/sunshine-bazzite-x86_64.AppImage --help >/dev/null
           (cd ../artifacts && sha256sum sunshine-bazzite-x86_64.AppImage > SHA256SUMS.txt)
 
       - name: Upload AppImage Artifact
@@ -138,10 +170,15 @@ jobs:
             artifacts/SHA256SUMS.txt
 
   publish-release:
-    needs: [test-and-lint, build-appimage]
+    needs: [compute-version, test-and-lint, build-appimage]
     if: github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout commit metadata
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Download AppImage Artifact
         uses: actions/download-artifact@v4
         with:
@@ -151,41 +188,60 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.compute-version.outputs.version }}
+          VERSION_TAG: ${{ needs.compute-version.outputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          RELEASE_TAG="latest"
-          if gh release view "$RELEASE_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" \
+          SHORT_SHA=$(echo "$COMMIT_SHA" | cut -c1-8)
+          COMMIT_TITLE=$(git log -1 --pretty=%s 2>/dev/null || echo "Automated AppImage build")
+          BUILD_TS=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
+
+          NOTES=$(cat <<EOF
+          Automated AppImage build from \`${REF_NAME}\` (\`${SHORT_SHA}\`)
+          - Version: \`${VERSION}\`
+          - Commit: ${COMMIT_TITLE}
+          - Built at: ${BUILD_TS}
+          EOF
+          )
+
+          if gh release view "$VERSION_TAG" -R "$REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$VERSION_TAG" \
               artifacts/sunshine-bazzite-x86_64.AppImage \
               artifacts/SHA256SUMS.txt \
-              --clobber -R "${{ github.repository }}"
+              --clobber -R "$REPOSITORY"
+            gh release edit "$VERSION_TAG" \
+              --latest \
+              --title "Sunshine Bazzite AppImage ${VERSION_TAG}" \
+              --notes "$NOTES" \
+              -R "$REPOSITORY"
           else
-            gh release create "$RELEASE_TAG" \
+            gh release create "$VERSION_TAG" \
               artifacts/sunshine-bazzite-x86_64.AppImage \
               artifacts/SHA256SUMS.txt \
+              --latest \
+              --target "$COMMIT_SHA" \
+              --title "Sunshine Bazzite AppImage ${VERSION_TAG}" \
+              --notes "$NOTES" \
+              -R "$REPOSITORY"
+          fi
+
+          if [ "$VERSION_TAG" != "latest" ] && gh release view latest -R "$REPOSITORY" >/dev/null 2>&1; then
+            gh release upload latest \
+              artifacts/sunshine-bazzite-x86_64.AppImage \
+              artifacts/SHA256SUMS.txt \
+              --clobber -R "$REPOSITORY"
+            gh release edit latest \
+              --latest=false \
+              --target "$COMMIT_SHA" \
               --title "Sunshine Bazzite AppImage (Custom Fork)" \
-              --notes "Automated AppImage build from ${{ github.ref_name }} (${{ github.sha }})" \
-              -R "${{ github.repository }}"
+              --notes "$NOTES" \
+              -R "$REPOSITORY" || true
           fi
 
-          EXTRA_TAG=""
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            EXTRA_TAG="${{ github.ref_name }}"
-          elif [ -n "${{ inputs.version }}" ]; then
-            EXTRA_TAG="${{ inputs.version }}"
-          fi
-
-          if [ -n "$EXTRA_TAG" ] && [ "$EXTRA_TAG" != "latest" ]; then
-            if gh release view "$EXTRA_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
-              gh release upload "$EXTRA_TAG" \
-                artifacts/sunshine-bazzite-x86_64.AppImage \
-                artifacts/SHA256SUMS.txt \
-                --clobber -R "${{ github.repository }}"
-            else
-              gh release create "$EXTRA_TAG" \
-                artifacts/sunshine-bazzite-x86_64.AppImage \
-                artifacts/SHA256SUMS.txt \
-                --title "Sunshine Bazzite AppImage ${EXTRA_TAG}" \
-                --notes "Release ${EXTRA_TAG} (${{ github.sha }})" \
-                -R "${{ github.repository }}"
-            fi
-          fi
+          OLD_TAGS=$(gh release list -R "$REPOSITORY" --limit 50 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | test("^v[0-9]{4}\\.[0-9]{4}\\.[0-9]+$"))] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName')
+          for old_tag in $OLD_TAGS; do
+            gh release delete "$old_tag" -R "$REPOSITORY" --yes --cleanup-tag || true
+          done

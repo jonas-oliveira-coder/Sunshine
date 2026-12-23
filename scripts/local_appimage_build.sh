@@ -91,8 +91,9 @@ if [[ "${SKIP_TESTS}" == 0 ]]; then
 fi
 
 echo "[INFO] Configurando CMake para AppImage (jobs=${JOBS}, build_dir=${BUILD_DIR})..."
+BUILD_VERSION="${BUILD_VERSION:-$(date -u +%Y.%m%d).0}"
 BRANCH="${BRANCH_NAME}" \
-BUILD_VERSION="0.0.0-local" \
+BUILD_VERSION="${BUILD_VERSION}" \
 COMMIT="${COMMIT_SHA}" \
   cmake -G Ninja \
     -B "${BUILD_DIR}" \

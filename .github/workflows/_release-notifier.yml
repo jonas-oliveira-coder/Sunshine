@@ -9,9 +9,7 @@ name: Release Notifications
 permissions: {}
 
 on:
-  release:
-    types:
-      - released  # this triggers when a release is published, but does not include pre-releases or drafts
+  workflow_dispatch:
 
 jobs:
   update-blog:

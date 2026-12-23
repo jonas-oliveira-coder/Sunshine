@@ -7,11 +7,6 @@ name: Update changelog
 permissions: {}
 
 on:
-  release:
-    types:
-      - created
-      - edited
-      - deleted
   workflow_dispatch:
 
 concurrency:
