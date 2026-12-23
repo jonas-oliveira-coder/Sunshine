@@ -325,4 +325,22 @@ TEST(KScreenManagerTest, FilterExcludesVirtualOutputsAndComputesNonOverlappingX)
   EXPECT_EQ(closed_gap.second, 225);
 }
 
+TEST(KScreenManagerTest, BuildsHostSpawnArgvInFlatpak) {
+  EXPECT_FALSE(platf::kscreen::is_flatpak_sandbox(nullptr));
+  EXPECT_FALSE(platf::kscreen::is_flatpak_sandbox(""));
+  EXPECT_TRUE(platf::kscreen::is_flatpak_sandbox("dev.lizardbyte.app.Sunshine"));
+
+  const auto host_argv = platf::kscreen::build_kscreen_command_argv({"-j"}, false);
+  ASSERT_EQ(host_argv.size(), 2u);
+  EXPECT_EQ(host_argv[0], "kscreen-doctor");
+  EXPECT_EQ(host_argv[1], "-j");
+
+  const auto flatpak_argv = platf::kscreen::build_kscreen_command_argv({"-j"}, true);
+  ASSERT_EQ(flatpak_argv.size(), 4u);
+  EXPECT_EQ(flatpak_argv[0], "flatpak-spawn");
+  EXPECT_EQ(flatpak_argv[1], "--host");
+  EXPECT_EQ(flatpak_argv[2], "kscreen-doctor");
+  EXPECT_EQ(flatpak_argv[3], "-j");
+}
+
 #endif

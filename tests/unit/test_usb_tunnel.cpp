@@ -61,4 +61,20 @@ TEST(UsbTunnelTest, FiltersOutWirelessAndVpnAdbDevices) {
   EXPECT_EQ(usb_serials[0], "99ed585f063fca23");
 }
 
+TEST(UsbTunnelTest, BuildsHostSpawnArgvInFlatpak) {
+  const auto host_argv = platf::adb::build_adb_command_argv("/usr/bin/adb", {"devices", "-l"}, false);
+  ASSERT_EQ(host_argv.size(), 3U);
+  EXPECT_EQ(host_argv[0], "/usr/bin/adb");
+  EXPECT_EQ(host_argv[1], "devices");
+  EXPECT_EQ(host_argv[2], "-l");
+
+  const auto flatpak_argv = platf::adb::build_adb_command_argv("/usr/bin/flatpak-spawn", {"devices", "-l"}, true);
+  ASSERT_EQ(flatpak_argv.size(), 5U);
+  EXPECT_EQ(flatpak_argv[0], "/usr/bin/flatpak-spawn");
+  EXPECT_EQ(flatpak_argv[1], "--host");
+  EXPECT_EQ(flatpak_argv[2], "adb");
+  EXPECT_EQ(flatpak_argv[3], "devices");
+  EXPECT_EQ(flatpak_argv[4], "-l");
+}
+
 #endif

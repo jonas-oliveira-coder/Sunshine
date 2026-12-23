@@ -72,6 +72,32 @@ class TestDisplayCtl(unittest.TestCase):
         self.assertIn("output.DP-1.enable", last_args)
         self.assertIn("output.HDMI-A-1.enable", last_args)
 
+    def test_flatpak_uses_host_spawn_and_non_flatpak_does_not(self):
+        mod = load_module()
+        fake_res = type("Res", (), {"returncode": 0, "stdout": '{"outputs":[]}'})()
+
+        with patch.dict(os.environ, {"FLATPAK_ID": "dev.lizardbyte.app.Sunshine"}), \
+             patch.object(mod.subprocess, "run", return_value=fake_res) as mock_run:
+            mod.get_outputs()
+            mod.apply_kscreen(["output.DP-1.enable"])
+
+        self.assertEqual(
+            mock_run.call_args_list[0][0][0],
+            ["flatpak-spawn", "--host", "kscreen-doctor", "-j"],
+        )
+        self.assertEqual(
+            mock_run.call_args_list[1][0][0],
+            ["flatpak-spawn", "--host", "kscreen-doctor", "output.DP-1.enable"],
+        )
+
+        with patch.dict(os.environ, {"FLATPAK_ID": ""}), \
+             patch.object(mod.subprocess, "run", return_value=fake_res) as mock_run:
+            mod.get_outputs()
+            mod.apply_kscreen(["output.DP-1.enable"])
+
+        self.assertEqual(mock_run.call_args_list[0][0][0], ["kscreen-doctor", "-j"])
+        self.assertEqual(mock_run.call_args_list[1][0][0], ["kscreen-doctor", "output.DP-1.enable"])
+
 
 if __name__ == "__main__":
     unittest.main()

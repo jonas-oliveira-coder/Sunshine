@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+host_exec() {
+  if [[ -n "${FLATPAK_ID:-}" ]]; then
+    flatpak-spawn --host "$@"
+  else
+    "$@"
+  fi
+}
+
 focus_steam_kwin() {
   local js_file
   js_file="$(mktemp /tmp/sunshine-focus-steam.XXXXXX.js)"
-  cat > "${js_file}" <<'EOF'
+  cat > "${js_file}" <<'JSEOF'
 const windows = workspace.windowList();
 let target = null;
 for (const w of windows) {
@@ -28,42 +36,48 @@ if (target) {
   target.minimized = false;
   workspace.activeWindow = target;
 }
-EOF
+JSEOF
   local plugin_name="sunshine_focus_steam_$$"
-  qdbus-qt6 org.kde.KWin /Scripting unloadScript "${plugin_name}" >/dev/null 2>&1 || true
-  if qdbus-qt6 org.kde.KWin /Scripting loadScript "${js_file}" "${plugin_name}" >/dev/null 2>&1; then
-    qdbus-qt6 org.kde.KWin /Scripting start >/dev/null 2>&1 || true
-    qdbus-qt6 org.kde.KWin /Scripting unloadScript "${plugin_name}" >/dev/null 2>&1 || true
+  host_exec qdbus-qt6 org.kde.KWin /Scripting unloadScript "${plugin_name}" >/dev/null 2>&1 || true
+  if host_exec qdbus-qt6 org.kde.KWin /Scripting loadScript "${js_file}" "${plugin_name}" >/dev/null 2>&1; then
+    host_exec qdbus-qt6 org.kde.KWin /Scripting start >/dev/null 2>&1 || true
+    host_exec qdbus-qt6 org.kde.KWin /Scripting unloadScript "${plugin_name}" >/dev/null 2>&1 || true
   fi
   rm -f "${js_file}"
 }
 
 has_big_picture_window() {
-  DISPLAY="${DISPLAY:-:0}" xdotool search --onlyvisible --class "steam" 2>/dev/null | while read -r wid; do
-    if DISPLAY="${DISPLAY:-:0}" xdotool getwindowname "${wid}" 2>/dev/null | grep -qi "Big Picture"; then
+  local wid
+  while read -r wid; do
+    [[ -z "${wid}" ]] && continue
+    if host_exec env DISPLAY="${DISPLAY:-:0}" xdotool getwindowname "${wid}" 2>/dev/null | grep -qi "Big Picture"; then
       return 0
     fi
-  done
+  done < <(host_exec env DISPLAY="${DISPLAY:-:0}" xdotool search --onlyvisible --class "steam" 2>/dev/null || true)
   return 1
 }
 
-if pgrep -x steam >/dev/null 2>&1; then
-  nohup steam -ifrunning steam://open/bigpicture >/dev/null 2>&1 &
+if host_exec pgrep -x steam >/dev/null 2>&1; then
+  nohup bash -c 'if [[ -n "${FLATPAK_ID:-}" ]]; then exec flatpak-spawn --host steam -ifrunning steam://open/bigpicture; else exec steam -ifrunning steam://open/bigpicture; fi' >/dev/null 2>&1 &
 else
-  nohup steam -bigpicture >/dev/null 2>&1 &
+  nohup bash -c 'if [[ -n "${FLATPAK_ID:-}" ]]; then exec flatpak-spawn --host steam -bigpicture; else exec steam -bigpicture; fi' >/dev/null 2>&1 &
 fi
 
-# Wait for Steam Big Picture window and focus it via KWin (also after device_only display switch)
-for _ in $(seq 1 12); do
-  sleep 0.5
-  if has_big_picture_window; then
-    focus_steam_kwin
+# Wait for Steam Big Picture window and focus it in the background so Sunshine's
+# 5-second auto-detach threshold is never exceeded.
+(
+  for _ in $(seq 1 12); do
     sleep 0.5
-    focus_steam_kwin
-    exit 0
-  fi
-done
+    if has_big_picture_window; then
+      focus_steam_kwin
+      sleep 0.5
+      focus_steam_kwin
+      exit 0
+    fi
+  done
 
-# Fallback: focus any Steam window if Big Picture title wasn't matched
-focus_steam_kwin
+  # Fallback: focus any Steam window if Big Picture title wasn't matched
+  focus_steam_kwin
+) >/dev/null 2>&1 &
+
 exit 0

@@ -244,6 +244,9 @@ TEST(ProcessTest, PrepareCommand) {
   EXPECT_EQ(proc::prepare_command("flatpak-spawn --host steam"), "flatpak-spawn --host steam");
   EXPECT_EQ(proc::prepare_command("  flatpak-spawn --host steam  "), "flatpak-spawn --host steam");
   EXPECT_EQ(proc::prepare_command("  steam  "), "flatpak-spawn --host steam");
+  EXPECT_EQ(proc::prepare_command("sunshine-steam-bigpicture"), "sunshine-steam-bigpicture");
+  EXPECT_EQ(proc::prepare_command("/app/bin/sunshine-steam-bigpicture"), "/app/bin/sunshine-steam-bigpicture");
+  EXPECT_EQ(proc::prepare_command("sunshine-display-ctl --mode host-only"), "sunshine-display-ctl --mode host-only");
   EXPECT_EQ(proc::prepare_command(""), "");
   EXPECT_EQ(proc::prepare_command("  \t"), "");
 #else
@@ -252,6 +255,16 @@ TEST(ProcessTest, PrepareCommand) {
   EXPECT_EQ(proc::prepare_command("flatpak-spawn --host steam"), "flatpak-spawn --host steam");
   EXPECT_EQ(proc::prepare_command(""), "");
 #endif
+}
+
+TEST(ProcessTest, IsFlatpakBundledHelper) {
+  EXPECT_TRUE(proc::is_flatpak_bundled_helper("sunshine-steam-bigpicture"));
+  EXPECT_TRUE(proc::is_flatpak_bundled_helper("/app/bin/sunshine-steam-bigpicture"));
+  EXPECT_TRUE(proc::is_flatpak_bundled_helper("sunshine-display-ctl --mode host-only"));
+  EXPECT_TRUE(proc::is_flatpak_bundled_helper("/app/bin/sunshine-display-ctl --restore"));
+  EXPECT_FALSE(proc::is_flatpak_bundled_helper("steam"));
+  EXPECT_FALSE(proc::is_flatpak_bundled_helper("sunshine-steam-bigpicture-evil"));
+  EXPECT_FALSE(proc::is_flatpak_bundled_helper(""));
 }
 
 class ProcessPNGTest: public BaseTest {  // NOSONAR(cpp:S3656): protected members are intentional for test fixture subclassing

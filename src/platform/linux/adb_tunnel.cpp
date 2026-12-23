@@ -82,7 +82,18 @@ namespace platf::adb {
       int fd_ = -1;
     };
 
+    bool is_flatpak_sandbox() {
+      const char *flatpak_id = std::getenv("FLATPAK_ID");
+      return flatpak_id != nullptr && flatpak_id[0] != '\0';
+    }
+
     std::string find_adb_executable() {
+      if (is_flatpak_sandbox()) {
+        if (::access("/usr/bin/flatpak-spawn", X_OK) == 0) {
+          return "/usr/bin/flatpak-spawn";
+        }
+        return {};
+      }
       if (::access("/usr/bin/adb", X_OK) == 0) {
         return "/usr/bin/adb";
       }
@@ -118,11 +129,11 @@ namespace platf::adb {
       unique_fd read_fd(pipefd[0]);
       unique_fd write_fd(pipefd[1]);
 
+      std::vector<std::string> cmd_argv = build_adb_command_argv(adb_path, args, is_flatpak_sandbox());
       std::vector<char *> argv;
-      argv.reserve(args.size() + 2);
-      argv.push_back(const_cast<char *>(adb_path.c_str()));
-      for (const auto &arg : args) {
-        argv.push_back(const_cast<char *>(arg.c_str()));
+      argv.reserve(cmd_argv.size() + 1);
+      for (auto &arg : cmd_argv) {
+        argv.push_back(arg.data());
       }
       argv.push_back(nullptr);
 
@@ -659,6 +670,22 @@ namespace platf::adb {
       serials.push_back(std::move(serial));
     }
     return serials;
+  }
+
+  std::vector<std::string> build_adb_command_argv(
+    const std::string &adb_path,
+    const std::vector<std::string> &args,
+    bool in_flatpak
+  ) {
+    std::vector<std::string> argv;
+    argv.reserve(args.size() + (in_flatpak ? 3 : 1));
+    argv.push_back(adb_path);
+    if (in_flatpak) {
+      argv.emplace_back("--host");
+      argv.emplace_back("adb");
+    }
+    argv.insert(argv.end(), args.begin(), args.end());
+    return argv;
   }
 
   std::unique_ptr<platf::deinit_t> start() {

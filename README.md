@@ -60,15 +60,23 @@ This fork extends Sunshine with seamless multi-monitor session control, native t
 - **Native Multi-Touch & Rotation Compensation:** Routes touch events through `virtualhid` (`platf::touch_update`) instead of `abs_mouse` fallback, and tracks `wl_output::transform` for rotated touch and pen input.
 - **Hybrid Direct USB Connection (`adb_tunnel`):** Automatically detects ADB-connected Android devices and configures `adb reverse` (`47989`, `47984`, `48010`, `48015`) with a local TCP↔UDP bridge on `127.0.0.1:48015` for low-latency wired streaming.
 
-### 🚀 Universal Install / Update (Bazzite & Fedora)
+### 🚀 Universal Install / Update (Flatpak — Bazzite & Linux)
 
-Install or update this fork without rebooting (user-space `~/.local/bin` + `udev` + `setcap` + `systemd --user`):
+Install or update this fork as a Flatpak desktop app (`dev.lizardbyte.app.Sunshine`), clean up any legacy portable binaries, and apply host permissions (`udev`, `uhid`, KDE/PipeWire/USB overrides):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jonas-oliveira-coder/Sunshine/master/install.sh | bash
 ```
 
-Options: `--check-only` (validate system and permissions), `--version <tag>` (install a specific release), `--uninstall`.
+Options: `--check-only` (validate system and permissions), `--version <tag>` (install a specific release), `--local-bundle <file.flatpak>`, `--uninstall`.
+
+#### Manual Flatpak Install & Local Safe Build
+
+- **Manual install from GitHub Releases:** download `sunshine-bazzite-x86_64.flatpak` and run `flatpak install --user -y --or-update sunshine-bazzite-x86_64.flatpak`.
+- **Safe local Flatpak build (prevents OOM/freezes on 16-thread / 14 GiB RAM hosts):**
+  ```bash
+  ./scripts/local_flatpak_build.sh --jobs 4
+  ```
 
 ## ℹ️ About
 

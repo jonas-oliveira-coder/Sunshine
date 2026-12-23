@@ -161,6 +161,19 @@ namespace proc {
     return cmd_path.parent_path();
   }
 
+  bool is_flatpak_bundled_helper(const std::string &command) {
+    const auto stripped = boost::trim_copy(command);
+    if (stripped.empty()) {
+      return false;
+    }
+    const auto end_pos = stripped.find_first_of(" \t");
+    const std::string_view token {stripped.data(), end_pos == std::string::npos ? stripped.size() : end_pos};
+    return token == "sunshine-steam-bigpicture"sv ||
+           token == "/app/bin/sunshine-steam-bigpicture"sv ||
+           token == "sunshine-display-ctl"sv ||
+           token == "/app/bin/sunshine-display-ctl"sv;
+  }
+
   std::string prepare_command(const std::string &command) {
 #ifdef SUNSHINE_BUILD_FLATPAK
     constexpr auto host_command_prefix = "flatpak-spawn --host "sv;
@@ -169,6 +182,10 @@ namespace proc {
       if (!stripped_command.empty()) {
         BOOST_LOG(warning) << "Command ["sv << stripped_command << "] already includes [flatpak-spawn --host], which is no longer required for Flatpak builds."sv;
       }
+      return stripped_command;
+    }
+
+    if (is_flatpak_bundled_helper(stripped_command)) {
       return stripped_command;
     }
 

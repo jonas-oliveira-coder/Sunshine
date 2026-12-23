@@ -106,8 +106,11 @@ modules:
       - -DCPM_wlr_protocols_SOURCE=/run/build/sunshine/flatpak-cpm/wlr_protocols
     no-make-install: false
     post-install:
-      - install -D $FLATPAK_BUILDER_BUILDDIR/packaging/linux/flatpak/scripts/* /app/bin
-      - install -D $FLATPAK_BUILDER_BUILDDIR/packaging/linux/flatpak/apps.json /app/share/sunshine/apps.json
+      - install -Dm755 -t /app/bin $FLATPAK_BUILDER_BUILDDIR/packaging/linux/flatpak/scripts/*
+      - install -Dm755 $FLATPAK_BUILDER_BUILDDIR/scripts/sunshine-display-ctl /app/bin/sunshine-display-ctl
+      - install -Dm755 $FLATPAK_BUILDER_BUILDDIR/scripts/sunshine-steam-bigpicture /app/bin/sunshine-steam-bigpicture
+      - install -Dm644 $FLATPAK_BUILDER_BUILDDIR/packaging/linux/apps.bazzite.json /app/share/sunshine/apps.json
+      - install -Dm644 $FLATPAK_BUILDER_BUILDDIR/packaging/linux/99-sunshine-bazzite.rules /app/share/sunshine/udev/rules.d/99-sunshine-bazzite.rules
     run-tests: true
     test-rule: ""  # empty to disable
     test-commands:

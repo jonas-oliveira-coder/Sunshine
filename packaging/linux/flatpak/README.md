@@ -20,3 +20,12 @@ LizardByte has the full documentation hosted on [Read the Docs](https://docs.liz
 
 This repo is synced from the upstream [Sunshine](https://github.com/SunshineStream/Sunshine) repo.
 Please report issues and contribute to the upstream repo.
+
+## Bazzite Fork (Flatpak)
+
+- **Universal installer (installs Flatpak + permissions + removes legacy portable binaries):**
+  `curl -fsSL https://raw.githubusercontent.com/jonas-oliveira-coder/Sunshine/master/install.sh | bash`
+- **Safe local build (caps parallelism to avoid RAM exhaustion):**
+  `./scripts/local_flatpak_build.sh --jobs 4`
+- **Required host permissions (applied automatically by `install.sh`):**
+  `--device=all`, `--filesystem=home`, `--filesystem=xdg-run/pipewire-0`, `--talk-name=org.freedesktop.Flatpak`, `--talk-name=org.kde.KWin`, `--talk-name=org.kde.StatusNotifierWatcher`, `--system-talk-name=org.freedesktop.Avahi`.

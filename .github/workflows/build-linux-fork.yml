@@ -1,4 +1,4 @@
-name: Build Fedora (Fork)
+name: Build Flatpak (Fork)
 
 on:
   push:
@@ -16,15 +16,19 @@ on:
 permissions:
   contents: write
 
+env:
+  APP_ID: dev.lizardbyte.app.Sunshine
+  PYTHON_VERSION: '3.14'
+
 jobs:
-  build-fedora:
+  test-and-lint:
     runs-on: ubuntu-latest
     container:
       image: fedora:43
     steps:
       - name: Install base tools in Fedora container
         run: |
-          dnf install -y git sudo ca-certificates findutils which procps-ng gh
+          dnf install -y git sudo ca-certificates findutils which procps-ng
           touch "$HOME/.bashrc"
 
       - name: Checkout
@@ -32,7 +36,7 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build Sunshine & Fedora RPM
+      - name: Build Sunshine & Run Unit Tests
         env:
           BRANCH: ${{ github.ref_name }}
           BUILD_VERSION: "0.0.0-fork"
@@ -42,32 +46,165 @@ jobs:
           ./scripts/linux_build.sh \
             --publisher-name="jonas-oliveira-coder" \
             --skip-cleanup
-
-      - name: Run Unit Tests
-        run: |
-          ./build/tests/test_sunshine --gtest_filter="NvHttpDisplayModeTest.*:KScreenManagerTest.*:WaylandTransformTest.*:TouchTransformTest.*:UsbTunnelTest.*"
+          ./build/tests/test_sunshine --gtest_filter="NvHttpDisplayModeTest.*:KScreenManagerTest.*:WaylandTransformTest.*:TouchTransformTest.*:UsbTunnelTest.*:ProcessTest.PrepareCommand:ProcessTest.IsFlatpakBundledHelper"
           python3 -m unittest tests/test_display_ctl.py -v
           bash tests/test_install_sh.sh
 
-      - name: Package Portable Bundle & Checksums
-        run: |
-          mkdir -p build/portable
-          cp build/sunshine build/portable/sunshine
-          cp scripts/sunshine-display-ctl build/portable/sunshine-display-ctl
-          cp packaging/linux/apps.bazzite.json build/portable/apps.bazzite.json
-          cp packaging/linux/99-sunshine-bazzite.rules build/portable/99-sunshine-bazzite.rules
-          cp packaging/linux/install-portable.sh build/portable/install-portable.sh
-          tar -czf build/sunshine-bazzite-portable.tar.gz -C build/portable .
-          (cd build && sha256sum sunshine-bazzite-portable.tar.gz *.rpm > SHA256SUMS.txt)
+  build-flatpak:
+    needs: test-and-lint
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Free disk space
+        uses: LizardByte/actions/actions/more_space@81873587bacc6842098865a35bbb32f2f21cee3b
+        with:
+          analyze-space-savings: true
+          clean-all: true
 
-      - name: Upload Fedora RPM & Portable Artifacts
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync Python Flatpak tools
+        run: |
+          uv sync \
+            --locked \
+            --only-group flatpak \
+            --python "${PYTHON_VERSION}" \
+            --no-python-downloads \
+            --no-install-project
+
+      - name: Read Flatpak SDK versions
+        run: |
+          uv run --locked --no-build --no-sync python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          import yaml
+
+          manifest = yaml.safe_load(Path("packaging/linux/flatpak/dev.lizardbyte.app.Sunshine.yml").read_text(encoding="utf-8"))
+          kde_platform_version = str(manifest["runtime-version"])
+          node_extensions = [
+              (match.group(1), config)
+              for name, config in manifest["add-build-extensions"].items()
+              if (match := re.fullmatch(r"org\.freedesktop\.Sdk\.Extension\.node(\d+)", name))
+          ]
+          node_version, node_extension = node_extensions[0]
+          freedesktop_sdk_version = str(node_extension["version"])
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as github_env:
+              print(f"FREEDESKTOP_SDK_VERSION={freedesktop_sdk_version}", file=github_env)
+              print(f"KDE_PLATFORM_VERSION={kde_platform_version}", file=github_env)
+              print(f"NODE_VERSION={node_version}", file=github_env)
+          PY
+
+      - name: Setup Flatpak SDK & Builder
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y cmake flatpak
+          flatpak --user remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install -y flathub \
+            org.flatpak.Builder \
+            org.kde.Platform/x86_64/${KDE_PLATFORM_VERSION} \
+            org.kde.Sdk/x86_64/${KDE_PLATFORM_VERSION} \
+            org.freedesktop.Sdk.Extension.node${NODE_VERSION}/x86_64/${FREEDESKTOP_SDK_VERSION}
+          flatpak run org.flatpak.Builder --version
+
+      - name: Generate Node & Python Flatpak sources
+        run: |
+          uv run --locked --no-build --no-sync python -m flatpak_node_generator npm package-lock.json
+
+          uv export \
+            --quiet \
+            --locked \
+            --only-group glad \
+            --no-emit-project \
+            --no-emit-local \
+            --no-header \
+            --output-file glad-requirements.txt
+
+          ignore_installed="$(
+            uv run --locked --no-build --no-sync python - <<'PY'
+          from pathlib import Path
+          import requirements
+          with Path("glad-requirements.txt").open(encoding="utf-8") as f:
+              pkgs = requirements.parse(f)
+              print(",".join(sorted({p.name.casefold() for p in pkgs if p.name})))
+          PY
+          )"
+
+          uv run --locked --no-build --no-sync python \
+            ./packaging/linux/flatpak/deps/flatpak-builder-tools/pip/flatpak-pip-generator.py \
+            --runtime="org.kde.Sdk//${KDE_PLATFORM_VERSION}" \
+            --output glad-dependencies \
+            --build-only \
+            --ignore-installed="${ignore_installed}" \
+            --requirements-file=glad-requirements.txt
+
+          mkdir -p build artifacts
+          cp glad-dependencies.json build/
+
+      - name: Cache Flatpak build
+        uses: actions/cache@v4
+        with:
+          path: ./build/.flatpak-builder
+          key: flatpak-fork-x86_64-${{ github.sha }}
+          restore-keys: |
+            flatpak-fork-x86_64-
+
+      - name: Configure Flatpak Manifest
+        run: |
+          export BRANCH="${{ github.ref_name }}"
+          export BUILD_VERSION="${{ inputs.version || '0.0.0-fork' }}"
+          export CLONE_URL="${{ github.repositoryUrl }}"
+          export COMMIT="${{ github.sha }}"
+
+          cmake -DGITHUB_CLONE_URL="${CLONE_URL}" \
+            -B build \
+            -S . \
+            -DSUNSHINE_CONFIGURE_FLATPAK_MAN=ON \
+            -DSUNSHINE_CONFIGURE_ONLY=ON
+
+      - name: Build Flatpak & Create Bundle
+        working-directory: build
+        run: |
+          flatpak run org.flatpak.Builder \
+            --arch=x86_64 \
+            --force-clean \
+            --repo=repo \
+            --sandbox \
+            --stop-at=cuda build-sunshine "${APP_ID}.yml"
+          cp -r .flatpak-builder copy-of-flatpak-builder
+          flatpak run org.flatpak.Builder \
+            --arch=x86_64 \
+            --force-clean \
+            --repo=repo \
+            --sandbox \
+            build-sunshine "${APP_ID}.yml"
+          rm -rf .flatpak-builder
+          mv copy-of-flatpak-builder .flatpak-builder
+          flatpak build-bundle \
+            --arch=x86_64 \
+            ./repo \
+            ../artifacts/sunshine-bazzite-x86_64.flatpak "${APP_ID}"
+          (cd ../artifacts && sha256sum sunshine-bazzite-x86_64.flatpak > SHA256SUMS.txt)
+
+      - name: Upload Flatpak Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sunshine-bazzite-x86_64
+          name: sunshine-bazzite-x86_64-flatpak
           path: |
-            build/*.rpm
-            build/sunshine-bazzite-portable.tar.gz
-            build/SHA256SUMS.txt
+            artifacts/sunshine-bazzite-x86_64.flatpak
+            artifacts/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
@@ -77,17 +214,15 @@ jobs:
           RELEASE_TAG="latest"
           if gh release view "$RELEASE_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" \
-              build/sunshine-bazzite-portable.tar.gz \
-              build/SHA256SUMS.txt \
-              build/*.rpm \
+              artifacts/sunshine-bazzite-x86_64.flatpak \
+              artifacts/SHA256SUMS.txt \
               --clobber -R "${{ github.repository }}"
           else
             gh release create "$RELEASE_TAG" \
-              build/sunshine-bazzite-portable.tar.gz \
-              build/SHA256SUMS.txt \
-              build/*.rpm \
-              --title "Sunshine Bazzite (Custom Fork)" \
-              --notes "Automated build from ${{ github.ref_name }} (${{ github.sha }})" \
+              artifacts/sunshine-bazzite-x86_64.flatpak \
+              artifacts/SHA256SUMS.txt \
+              --title "Sunshine Bazzite Flatpak (Custom Fork)" \
+              --notes "Automated Flatpak build from ${{ github.ref_name }} (${{ github.sha }})" \
               -R "${{ github.repository }}"
           fi
 
@@ -101,16 +236,14 @@ jobs:
           if [ -n "$EXTRA_TAG" ] && [ "$EXTRA_TAG" != "latest" ]; then
             if gh release view "$EXTRA_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
               gh release upload "$EXTRA_TAG" \
-                build/sunshine-bazzite-portable.tar.gz \
-                build/SHA256SUMS.txt \
-                build/*.rpm \
+                artifacts/sunshine-bazzite-x86_64.flatpak \
+                artifacts/SHA256SUMS.txt \
                 --clobber -R "${{ github.repository }}"
             else
               gh release create "$EXTRA_TAG" \
-                build/sunshine-bazzite-portable.tar.gz \
-                build/SHA256SUMS.txt \
-                build/*.rpm \
-                --title "Sunshine Bazzite ${EXTRA_TAG}" \
+                artifacts/sunshine-bazzite-x86_64.flatpak \
+                artifacts/SHA256SUMS.txt \
+                --title "Sunshine Bazzite Flatpak ${EXTRA_TAG}" \
                 --notes "Release ${EXTRA_TAG} (${{ github.sha }})" \
                 -R "${{ github.repository }}"
             fi

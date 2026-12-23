@@ -205,6 +205,11 @@ namespace proc {
    * @param command Configured command line.
    * @return Command line with any package-specific launcher prefix applied.
    */
+  /**
+   * @brief Check if a command invokes a fork helper bundled inside the Flatpak `/app/bin/` directory.
+   */
+  bool is_flatpak_bundled_helper(const std::string &command);
+
   std::string prepare_command(const std::string &command);
 
   bool check_valid_png(const std::filesystem::path &path);

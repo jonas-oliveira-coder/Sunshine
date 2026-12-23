@@ -2,7 +2,8 @@
 set -euo pipefail
 
 REPO="${SUNSHINE_FORK_REPO:-jonas-oliveira-coder/Sunshine}"
-BUNDLE_NAME="sunshine-bazzite-portable.tar.gz"
+APP_ID="dev.lizardbyte.app.Sunshine"
+BUNDLE_NAME="sunshine-bazzite-x86_64.flatpak"
 CHECKSUM_NAME="SHA256SUMS.txt"
 
 VERSION="latest"
@@ -14,9 +15,13 @@ LOCAL_BUNDLE=""
 CHECKSUM_FILE=""
 
 BIN_DIR="${HOME}/.local/bin"
-CFG_DIR="${HOME}/.config/sunshine"
+OPT_DIR="${HOME}/.local/opt/sunshine"
+LEGACY_CFG_DIR="${HOME}/.config/sunshine"
+FLATPAK_CFG_DIR="${HOME}/.var/app/${APP_ID}/config/sunshine"
 SYSTEMD_DIR="${HOME}/.config/systemd/user"
-UDEV_RULE_PATH="/etc/udev/rules.d/99-sunshine-bazzite.rules"
+UDEV_RULE_PATH="/etc/udev/rules.d/60-sunshine.rules"
+LEGACY_UDEV_RULE_PATH="/etc/udev/rules.d/99-sunshine-bazzite.rules"
+UHID_CONF_PATH="/etc/modules-load.d/60-sunshine.conf"
 
 log_info() { printf '[INFO] %s\n' "$*"; }
 log_ok()   { printf '[OK]   %s\n' "$*"; }
@@ -27,14 +32,17 @@ usage() {
   cat <<EOF
 Uso: $0 [opções]
 
+Instala ou atualiza o Sunshine (Fork Bazzite) como aplicativo Flatpak (${APP_ID}),
+remove binários portáteis antigos e configura permissões/regras do sistema.
+
 Opções:
   --version <tag>       Versão/tag da GitHub Release (padrão: latest)
   --check-only          Apenas valida compatibilidade do sistema e permissões
-  --uninstall           Remove binários, serviço systemd e regra udev
+  --uninstall           Remove o Flatpak, regras udev/uhid e resquícios legados
   --yes, -y             Não pede confirmação interativa
-  --local-bundle <arq>  Instala a partir de um .tar.gz local (sem download)
+  --local-bundle <arq>  Instala a partir de um .flatpak local (sem download)
   --checksum-file <arq> Arquivo SHA256SUMS.txt para validar --local-bundle
-  --skip-system         Pula sudo/udev/setcap/systemctl (útil para testes)
+  --skip-system         Pula sudo/udev/uhid/systemctl (útil para testes)
   --help, -h            Mostra esta ajuda
 EOF
 }
@@ -137,15 +145,15 @@ run_preflight_checks() {
   fi
 
   if [[ -e /run/ostree-booted ]]; then
-    log_ok "Sistema imutável detectado (${os_name}) — instalação portátil em ~/.local/bin sem reboot"
+    log_ok "Sistema imutável detectado (${os_name}) — instalação Flatpak (--user) sem reboot"
   elif [[ "$os_id" == "bazzite" || "$os_id" == "fedora" || "$os_like" == *fedora* ]]; then
     log_ok "Sistema Fedora compatível detectado (${os_name})"
   else
-    log_warn "Sistema não testado (${os_name}); o binário é compilado em Fedora 43"
+    log_info "Sistema detectado (${os_name}) — instalação via Flatpak"
   fi
 
   local missing=0
-  for cmd in tar install sha256sum ldd; do
+  for cmd in flatpak sha256sum; do
     require_cmd "$cmd" || missing=1
   done
   if [[ -z "$LOCAL_BUNDLE" ]]; then
@@ -160,7 +168,6 @@ run_preflight_checks() {
   fi
   log_ok "Ferramentas obrigatórias disponíveis"
 
-  check_optional_cmd setcap "necessário para cap_sys_admin+p (captura Wayland/KMS)"
   check_optional_cmd udevadm "necessário para recarregar regras udev"
   check_optional_cmd kscreen-doctor "controle de modos de exibição no KDE"
   check_optional_cmd adb "túnel USB/ADB para Moonlight"
@@ -177,10 +184,10 @@ run_preflight_checks() {
       if sudo -n true 2>/dev/null; then
         log_ok "Permissão sudo em cache"
       else
-        log_info "sudo será solicitado na instalação para udev/setcap"
+        log_info "sudo será solicitado na instalação para regras udev/uhid"
       fi
     else
-      log_info "Validando permissão sudo (para regras udev e setcap)..."
+      log_info "Validando permissão sudo (para regras udev/uhid)..."
       if [[ -r /dev/tty ]]; then
         sudo -v </dev/tty
       else
@@ -193,94 +200,112 @@ run_preflight_checks() {
   return 0
 }
 
-do_uninstall() {
-  confirm_or_abort "Remover Sunshine portátil (${BIN_DIR}/sunshine) e serviço systemd?"
+cleanup_legacy_install() {
+  log_info "Limpando binários e serviços legados do Sunshine..."
   if [[ "$SKIP_SYSTEM" == 0 ]]; then
+    systemctl --user disable --now sunshine-fork.service 2>/dev/null || true
     systemctl --user disable --now sunshine.service 2>/dev/null || true
-    if [[ -f "$UDEV_RULE_PATH" ]]; then
-      sudo rm -f "$UDEV_RULE_PATH"
-      sudo udevadm control --reload-rules || true
-    fi
+    pkill -f '/\.local/opt/sunshine/bin/sunshine' 2>/dev/null || true
   fi
-  rm -f "${BIN_DIR}/sunshine" "${BIN_DIR}/sunshine-display-ctl" "${SYSTEMD_DIR}/sunshine.service"
+
+  rm -rf "${OPT_DIR}"
+  rm -f \
+    "${BIN_DIR}/sunshine" \
+    "${BIN_DIR}/sunshine-fork" \
+    "${BIN_DIR}/sunshine-display-ctl" \
+    "${BIN_DIR}/sunshine-steam-bigpicture" \
+    "${HOME}/.local/share/applications/sunshine.desktop" \
+    "${SYSTEMD_DIR}/sunshine-fork.service"
+
+  if [[ -L "${SYSTEMD_DIR}/sunshine.service" || -f "${SYSTEMD_DIR}/sunshine.service" ]]; then
+    rm -f "${SYSTEMD_DIR}/sunshine.service"
+  fi
+
   if [[ "$SKIP_SYSTEM" == 0 ]]; then
     systemctl --user daemon-reload || true
   fi
-  log_ok "Sunshine portátil removido (configurações em ${CFG_DIR} mantidas)."
+  log_ok "Instalação legada removida (configurações em ${LEGACY_CFG_DIR} preservadas)"
 }
 
-verify_bundle_libs() {
-  local bin_path="$1"
-  local ldd_out
-  if ldd_out="$(ldd "$bin_path" 2>&1)"; then
-    if printf '%s\n' "$ldd_out" | grep -q 'not found'; then
-      log_err "Bibliotecas compartilhadas ausentes para ${bin_path}:"
-      printf '%s\n' "$ldd_out" | grep 'not found' >&2
-      return 1
+migrate_legacy_config() {
+  mkdir -p "${FLATPAK_CFG_DIR}"
+  local f
+  for f in apps.json sunshine.conf sunshine_state.json; do
+    if [[ -f "${LEGACY_CFG_DIR}/${f}" && ! -f "${FLATPAK_CFG_DIR}/${f}" ]]; then
+      cp -f "${LEGACY_CFG_DIR}/${f}" "${FLATPAK_CFG_DIR}/${f}"
+      log_ok "Configuração migrada: ${f} -> ${FLATPAK_CFG_DIR}/${f}"
     fi
-  else
-    log_err "Falha ao inspecionar bibliotecas de ${bin_path}: ${ldd_out}"
-    return 1
-  fi
-  log_ok "Dependências dinâmicas (ldd) validadas"
-  return 0
+  done
 }
 
-install_from_extracted() {
-  local src_dir="$1"
-  mkdir -p "${BIN_DIR}" "${CFG_DIR}" "${SYSTEMD_DIR}"
-
-  verify_bundle_libs "${src_dir}/sunshine"
-
-  if [[ -f "${BIN_DIR}/sunshine" ]]; then
-    cp -f "${BIN_DIR}/sunshine" "${BIN_DIR}/sunshine.bak"
-    log_info "Backup do binário anterior salvo em ${BIN_DIR}/sunshine.bak"
-  fi
-
-  install -m 0755 "${src_dir}/sunshine" "${BIN_DIR}/sunshine"
-  install -m 0755 "${src_dir}/sunshine-display-ctl" "${BIN_DIR}/sunshine-display-ctl"
-
-  if [[ ! -f "${CFG_DIR}/apps.json" && -f "${src_dir}/apps.bazzite.json" ]]; then
-    install -m 0644 "${src_dir}/apps.bazzite.json" "${CFG_DIR}/apps.json"
-    log_ok "apps.json instalado em ${CFG_DIR}/apps.json"
-  else
-    log_info "apps.json mantido em ${CFG_DIR}/apps.json"
-  fi
-
-  cat > "${SYSTEMD_DIR}/sunshine.service" <<EOF
-[Unit]
-Description=Sunshine self-hosted game stream host
-StartLimitIntervalSec=500
-StartLimitBurst=5
-
-[Service]
-ExecStart=${BIN_DIR}/sunshine
-Restart=on-failure
-RestartSec=5s
-
-[Install]
-WantedBy=graphical-session.target
+install_system_rules() {
+  log_info "Configurando regras udev e módulo uhid no host..."
+  sudo install -d /etc/udev/rules.d /etc/modules-load.d
+  sudo tee "${UHID_CONF_PATH}" >/dev/null <<'EOF'
+uhid
 EOF
+  sudo tee "${UDEV_RULE_PATH}" >/dev/null <<'EOF'
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
+KERNEL=="uhid", SUBSYSTEM=="misc", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="*", MODE="0660", TAG+="uaccess"
+EOF
+  sudo rm -f "${LEGACY_UDEV_RULE_PATH}"
+  sudo modprobe uhid || true
+  if command -v udevadm >/dev/null 2>&1; then
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --property-match=DEVNAME=/dev/uinput || true
+    sudo udevadm trigger --property-match=DEVNAME=/dev/uhid || true
+  fi
+  log_ok "Regras udev e uhid configuradas"
+}
+
+do_uninstall() {
+  confirm_or_abort "Remover Sunshine Flatpak (${APP_ID}), binários legados e regras udev?"
+  if [[ "$SKIP_SYSTEM" == 0 ]]; then
+    systemctl --user disable --now "app-${APP_ID}.service" 2>/dev/null || true
+    if [[ -f "$UDEV_RULE_PATH" || -f "$LEGACY_UDEV_RULE_PATH" || -f "$UHID_CONF_PATH" ]]; then
+      sudo rm -f "$UDEV_RULE_PATH" "$LEGACY_UDEV_RULE_PATH" "$UHID_CONF_PATH"
+      sudo udevadm control --reload-rules || true
+    fi
+  fi
+  flatpak uninstall --user -y "${APP_ID}" 2>/dev/null || true
+  cleanup_legacy_install
+  log_ok "Sunshine Flatpak removido (configurações em ${FLATPAK_CFG_DIR} mantidas)."
+}
+
+install_flatpak_bundle() {
+  local bundle_path="$1"
+
+  cleanup_legacy_install
+  migrate_legacy_config
+
+  log_info "Garantindo repositório Flathub (--user) para dependências de runtime..."
+  flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+  log_info "Instalando/atualizando ${APP_ID} via Flatpak (--user)..."
+  flatpak install --user -y --or-update "${bundle_path}"
+
+  log_info "Aplicando permissões Flatpak para integração com host (KDE, PipeWire, USB/ADB)..."
+  flatpak override --user "${APP_ID}" \
+    --device=all \
+    --filesystem=home \
+    --filesystem=xdg-run/pipewire-0 \
+    --share=ipc \
+    --share=network \
+    --socket=pulseaudio \
+    --socket=wayland \
+    --socket=fallback-x11 \
+    --talk-name=org.freedesktop.Flatpak \
+    --talk-name=org.kde.KWin \
+    --talk-name=org.kde.StatusNotifierWatcher \
+    --system-talk-name=org.freedesktop.Avahi
 
   if [[ "$SKIP_SYSTEM" == 0 ]]; then
-    if [[ -f "${src_dir}/99-sunshine-bazzite.rules" ]]; then
-      log_info "Instalando regras udev em ${UDEV_RULE_PATH}..."
-      sudo install -m 0644 "${src_dir}/99-sunshine-bazzite.rules" "${UDEV_RULE_PATH}"
-      sudo udevadm control --reload-rules
-      sudo udevadm trigger
-    fi
-
-    if command -v setcap >/dev/null 2>&1; then
-      sudo setcap cap_sys_admin+p "${BIN_DIR}/sunshine" || log_warn "Falha ao aplicar setcap em ${BIN_DIR}/sunshine"
-    fi
-
-    systemctl --user daemon-reload
-    systemctl --user enable sunshine.service
-    systemctl --user restart sunshine.service
+    install_system_rules
   fi
 
-  rm -f "${BIN_DIR}/sunshine.bak"
-  log_ok "Sunshine portátil instalado e pronto!"
+  log_ok "Sunshine Flatpak instalado e pronto!"
+  log_info "Abra pelo menu do KDE ('Sunshine') ou execute: flatpak run ${APP_ID}"
 }
 
 main() {
@@ -326,16 +351,7 @@ main() {
     log_ok "Checksum SHA256 validado"
   fi
 
-  local extract_dir="${TMP_DIR}/extract"
-  mkdir -p "$extract_dir"
-  tar -xzf "$bundle_path" -C "$extract_dir"
-
-  if [[ ! -f "${extract_dir}/sunshine" || ! -f "${extract_dir}/sunshine-display-ctl" ]]; then
-    log_err "Bundle inválido: binários esperados ausentes"
-    exit 1
-  fi
-
-  install_from_extracted "$extract_dir"
+  install_flatpak_bundle "$bundle_path"
 }
 
 main "$@"

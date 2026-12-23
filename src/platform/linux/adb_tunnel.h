@@ -41,6 +41,15 @@ namespace platf::adb {
   std::vector<std::string> parse_ready_usb_devices(std::string_view devices_output);
 
   /**
+   * @brief Build argv for invoking `adb`, prefixing `--host adb` when `adb_path` is `flatpak-spawn`.
+   */
+  std::vector<std::string> build_adb_command_argv(
+    const std::string &adb_path,
+    const std::vector<std::string> &args,
+    bool in_flatpak
+  );
+
+  /**
    * @brief Start the background ADB reverse monitor and local TCP<->UDP bridge.
    *
    * Non-blocking. Fails silently if `adb` is not installed or no USB device is attached.

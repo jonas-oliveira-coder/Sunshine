@@ -200,6 +200,17 @@ namespace platf::kscreen {
   };
 
   /**
+   * @brief Check whether Sunshine is running inside a Flatpak sandbox.
+   * @param flatpak_id_env Value of the FLATPAK_ID environment variable.
+   */
+  bool is_flatpak_sandbox(const char *flatpak_id_env);
+
+  /**
+   * @brief Build argv for invoking `kscreen-doctor`, prefixing `flatpak-spawn --host` when inside Flatpak.
+   */
+  std::vector<std::string> build_kscreen_command_argv(const std::vector<std::string> &args, bool in_flatpak);
+
+  /**
    * @brief Query current KScreen outputs by running `kscreen-doctor -j`.
    */
   std::vector<kscreen_output_info_t> query_kscreen_outputs();

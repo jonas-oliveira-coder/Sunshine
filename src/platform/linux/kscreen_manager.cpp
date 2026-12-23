@@ -53,12 +53,11 @@ namespace platf::kscreen {
       }
 
       // Build argv before fork() so the child process performs no heap allocations.
-      std::string prog = "kscreen-doctor";
+      std::vector<std::string> cmd_argv = build_kscreen_command_argv(args, is_flatpak_sandbox(std::getenv("FLATPAK_ID")));
       std::vector<char *> argv;
-      argv.reserve(args.size() + 2);
-      argv.push_back(prog.data());
-      for (const auto &a : args) {
-        argv.push_back(const_cast<char *>(a.c_str()));
+      argv.reserve(cmd_argv.size() + 1);
+      for (auto &a : cmd_argv) {
+        argv.push_back(a.data());
       }
       argv.push_back(nullptr);
 
@@ -79,7 +78,7 @@ namespace platf::kscreen {
           close(pipefd[1]);
         }
 
-        execvp(prog.c_str(), argv.data());
+        execvp(argv[0], argv.data());
         _exit(127);
       }
 
@@ -802,6 +801,22 @@ namespace platf::kscreen {
 
   int active_device_only_sessions() {
     return g_device_only_ref_count.load(std::memory_order_acquire);
+  }
+
+  bool is_flatpak_sandbox(const char *flatpak_id_env) {
+    return flatpak_id_env != nullptr && flatpak_id_env[0] != '\0';
+  }
+
+  std::vector<std::string> build_kscreen_command_argv(const std::vector<std::string> &args, bool in_flatpak) {
+    std::vector<std::string> argv;
+    argv.reserve(args.size() + (in_flatpak ? 3 : 1));
+    if (in_flatpak) {
+      argv.emplace_back("flatpak-spawn");
+      argv.emplace_back("--host");
+    }
+    argv.emplace_back("kscreen-doctor");
+    argv.insert(argv.end(), args.begin(), args.end());
+    return argv;
   }
 
 }  // namespace platf::kscreen
