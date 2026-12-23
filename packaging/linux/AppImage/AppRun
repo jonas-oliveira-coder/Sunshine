@@ -95,6 +95,8 @@ fi
 mkdir -p ~/.config/sunshine
 
 export PATH="$HERE/usr/bin${PATH:+:$PATH}"
+export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export QT_PLUGIN_PATH="$HERE/usr/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
 
 # run sunshine
 "$SUNSHINE_BIN_HERE" "$@"

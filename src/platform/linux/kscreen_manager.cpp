@@ -54,6 +54,11 @@ namespace platf::kscreen {
 
       // Build argv before fork() so the child process performs no heap allocations.
       std::vector<std::string> cmd_argv = build_kscreen_command_argv(args, is_flatpak_sandbox(std::getenv("FLATPAK_ID")));
+      if (const char *appdir = std::getenv("APPDIR"); appdir != nullptr && appdir[0] != '\0') {
+        // Clear AppImage-bundled Qt/lib overrides before invoking host kscreen-doctor.
+        const std::vector<std::string> env_prefix {"env", "-u", "LD_LIBRARY_PATH", "-u", "QT_PLUGIN_PATH"};
+        cmd_argv.insert(cmd_argv.begin(), env_prefix.begin(), env_prefix.end());
+      }
       std::vector<char *> argv;
       argv.reserve(cmd_argv.size() + 1);
       for (auto &a : cmd_argv) {

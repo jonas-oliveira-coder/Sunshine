@@ -163,8 +163,33 @@ run_limited "./linuxdeploy-${M_ARCH}.AppImage" \
   --exclude-library 'libva.so*' \
   --exclude-library 'libva-*.so*' \
   --icon-file "${ROOT_DIR}/sunshine.png" \
-  --desktop-file "${DESKTOP_FILE}" \
-  --output appimage
+  --desktop-file "${DESKTOP_FILE}"
+
+# Restore any system libraries with .relr.dyn that linuxdeploy's older patchelf may corrupt on newer distros (e.g. Fedora 43+)
+for f in ./AppDir/usr/lib/*.so*; do
+  base="$(basename "$f")"
+  for sysdir in /usr/lib64 /lib64 /usr/lib/x86_64-linux-gnu; do
+    if [[ -e "${sysdir}/${base}" ]] && readelf -S "${sysdir}/${base}" 2>/dev/null | grep -q '\.relr\.dyn'; then
+      cp -L "${sysdir}/${base}" "$f"
+      break
+    fi
+  done
+done
+for f in ./AppDir/usr/plugins/*/*.so; do
+  [[ -e "$f" ]] || continue
+  rel="${f#./AppDir/usr/plugins/}"
+  for plugindir in /usr/lib64/qt6/plugins /usr/lib/x86_64-linux-gnu/qt6/plugins; do
+    if [[ -e "${plugindir}/${rel}" ]] && readelf -S "${plugindir}/${rel}" 2>/dev/null | grep -q '\.relr\.dyn'; then
+      cp -L "${plugindir}/${rel}" "$f"
+      break
+    fi
+  done
+done
+
+rm -rf squashfs-root
+"./linuxdeploy-${M_ARCH}.AppImage" --appimage-extract >/dev/null
+ARCH="${M_ARCH}" run_limited ./squashfs-root/plugins/linuxdeploy-plugin-appimage/usr/bin/appimagetool ./AppDir "Sunshine-${M_ARCH}.AppImage"
+rm -rf squashfs-root
 
 GENERATED_APPIMAGE="$(ls -1 Sunshine*.AppImage | head -n 1)"
 if [[ -z "${GENERATED_APPIMAGE}" || ! -f "${GENERATED_APPIMAGE}" ]]; then
