@@ -94,5 +94,7 @@ fi
 # https://github.com/LizardByte/Sunshine/issues/324
 mkdir -p ~/.config/sunshine
 
+export PATH="$HERE/usr/bin${PATH:+:$PATH}"
+
 # run sunshine
-"$SUNSHINE_BIN_HERE" $@
+"$SUNSHINE_BIN_HERE" "$@"

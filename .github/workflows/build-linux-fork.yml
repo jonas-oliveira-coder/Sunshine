@@ -1,4 +1,4 @@
-name: Build Flatpak (Fork)
+name: Build AppImage (Fork)
 
 on:
   push:
@@ -18,7 +18,6 @@ permissions:
 
 env:
   APP_ID: dev.lizardbyte.app.Sunshine
-  PYTHON_VERSION: '3.14'
 
 jobs:
   test-and-lint:
@@ -50,8 +49,8 @@ jobs:
           python3 -m unittest tests/test_display_ctl.py -v
           bash tests/test_install_sh.sh
 
-  build-flatpak:
-    runs-on: ubuntu-24.04
+  build-appimage:
+    runs-on: ubuntu-22.04
     steps:
       - name: Free disk space
         uses: LizardByte/actions/actions/more_space@81873587bacc6842098865a35bbb32f2f21cee3b
@@ -64,179 +63,89 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Sync Python Flatpak tools
+      - name: Setup AppImage build dependencies
         run: |
-          uv sync \
-            --locked \
-            --only-group flatpak \
-            --python "${PYTHON_VERSION}" \
-            --no-python-downloads \
-            --no-install-project
-
-      - name: Read Flatpak SDK versions
-        run: |
-          uv run --locked --no-build --no-sync python - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-          import yaml
-
-          manifest = yaml.safe_load(Path("packaging/linux/flatpak/dev.lizardbyte.app.Sunshine.yml").read_text(encoding="utf-8"))
-          kde_platform_version = str(manifest["runtime-version"])
-          node_extensions = [
-              (match.group(1), config)
-              for name, config in manifest["add-build-extensions"].items()
-              if (match := re.fullmatch(r"org\.freedesktop\.Sdk\.Extension\.node(\d+)", name))
-          ]
-          node_version, node_extension = node_extensions[0]
-          freedesktop_sdk_version = str(node_extension["version"])
-          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as github_env:
-              print(f"FREEDESKTOP_SDK_VERSION={freedesktop_sdk_version}", file=github_env)
-              print(f"KDE_PLATFORM_VERSION={kde_platform_version}", file=github_env)
-              print(f"NODE_VERSION={node_version}", file=github_env)
-          PY
-
-      - name: Setup Flatpak SDK & Builder
-        run: |
+          mkdir -p artifacts
+          sudo add-apt-repository universe
           sudo apt-get update -y
-          sudo apt-get install -y cmake flatpak flatpak-builder
-          flatpak --user remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          flatpak --user install -y flathub \
-            org.kde.Platform/x86_64/${KDE_PLATFORM_VERSION} \
-            org.kde.Sdk/x86_64/${KDE_PLATFORM_VERSION} \
-            org.freedesktop.Sdk.Extension.node${NODE_VERSION}/x86_64/${FREEDESKTOP_SDK_VERSION}
-          flatpak-builder --version
+          sudo apt-get install -y \
+            libdrm-dev \
+            libfuse2 \
+            libgl-dev \
+            libwayland-dev \
+            libx11-xcb-dev \
+            libxcb-dri3-dev \
+            libxfixes-dev \
+            libxtst-dev
 
-      - name: Generate Node & Python Flatpak sources
+      - name: Build Sunshine for AppImage
+        env:
+          BRANCH: ${{ github.ref_name }}
+          BUILD_VERSION: ${{ inputs.version || '0.0.0-fork' }}
+          COMMIT: ${{ github.sha }}
         run: |
-          uv run --locked --no-build --no-sync python -m flatpak_node_generator npm package-lock.json
+          chmod +x ./scripts/linux_build.sh
+          ./scripts/linux_build.sh \
+            --publisher-name="jonas-oliveira-coder" \
+            --publisher-website="https://github.com/jonas-oliveira-coder/Sunshine" \
+            --publisher-issue-url="https://github.com/jonas-oliveira-coder/Sunshine/issues" \
+            --skip-cleanup \
+            --skip-package \
+            --ubuntu-test-repo \
+            --appimage-build
 
-          uv export \
-            --quiet \
-            --locked \
-            --only-group glad \
-            --no-emit-project \
-            --no-emit-local \
-            --no-header \
-            --output-file glad-requirements.txt
-
-          ignore_installed="$(
-            uv run --locked --no-build --no-sync python - <<'PY'
-          from pathlib import Path
-          import requirements
-          with Path("glad-requirements.txt").open(encoding="utf-8") as f:
-              pkgs = requirements.parse(f)
-              print(",".join(sorted({p.name.casefold() for p in pkgs if p.name})))
-          PY
-          )"
-
-          uv run --locked --no-build --no-sync python \
-            ./packaging/linux/flatpak/deps/flatpak-builder-tools/pip/flatpak-pip-generator.py \
-            --runtime="org.kde.Sdk//${KDE_PLATFORM_VERSION}" \
-            --output glad-dependencies \
-            --build-only \
-            --ignore-installed="${ignore_installed}" \
-            --requirements-file=glad-requirements.txt
-
-          mkdir -p build artifacts
-          cp glad-dependencies.json build/
-
-      - name: Cache Flatpak build
-        uses: actions/cache@v4
-        with:
-          path: ./build/.flatpak-builder
-          key: flatpak-fork-x86_64-${{ github.sha }}
-          restore-keys: |
-            flatpak-fork-x86_64-
-
-      - name: Configure Flatpak Manifest
-        run: |
-          export BRANCH="${{ github.ref_name }}"
-          export BUILD_VERSION="${{ inputs.version || '0.0.0-fork' }}"
-          export CLONE_URL="${{ github.repositoryUrl }}"
-          export COMMIT="${{ github.sha }}"
-
-          cmake -DGITHUB_CLONE_URL="${CLONE_URL}" \
-            -B build \
-            -S . \
-            -DSUNSHINE_CONFIGURE_FLATPAK_MAN=ON \
-            -DSUNSHINE_CONFIGURE_ONLY=ON
-
-          # Tests already run in test-and-lint; skip xvfb and use local checkout in Flatpak CI build.
-          mkdir -p build/sunshine-src
-          tar --exclude='./build*' --exclude='./.flatpak-builder' --exclude='./artifacts' --exclude='./.venv' -cf - . | tar -xf - -C build/sunshine-src
-
-          uv run --locked --no-build --no-sync python - "build/${APP_ID}.yml" <<'PY'
-          import sys
-          from pathlib import Path
-          import yaml
-
-          manifest_path = Path(sys.argv[1])
-          data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-          data["modules"] = [m for m in data.get("modules", []) if m != "modules/xvfb/xvfb.json"]
-          for mod in data.get("modules", []):
-              if isinstance(mod, dict) and mod.get("name") == "sunshine":
-                  mod["run-tests"] = False
-                  mod["sources"] = [
-                      {"type": "dir", "path": "sunshine-src"} if (isinstance(s, dict) and s.get("type") == "git") else s
-                      for s in mod.get("sources", [])
-                  ]
-          manifest_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-          PY
-
-      - name: Build Flatpak & Create Bundle
+      - name: Package AppImage
         working-directory: build
         run: |
-          flatpak-builder \
-            --user \
-            --arch=x86_64 \
-            --force-clean \
-            --repo=repo \
-            --sandbox \
-            --stop-at=cuda build-sunshine "${APP_ID}.yml"
-          cp -r .flatpak-builder copy-of-flatpak-builder
-          flatpak-builder \
-            --user \
-            --arch=x86_64 \
-            --force-clean \
-            --repo=repo \
-            --sandbox \
-            build-sunshine "${APP_ID}.yml"
-          rm -rf .flatpak-builder
-          mv copy-of-flatpak-builder .flatpak-builder
-          flatpak build-bundle \
-            --arch=x86_64 \
-            ./repo \
-            ../artifacts/sunshine-bazzite-x86_64.flatpak "${APP_ID}"
-          (cd ../artifacts && sha256sum sunshine-bazzite-x86_64.flatpak > SHA256SUMS.txt)
+          DESTDIR=AppDir ninja install
+          install -Dm755 ../scripts/sunshine-display-ctl AppDir/usr/bin/sunshine-display-ctl
+          install -Dm755 ../scripts/sunshine-steam-bigpicture AppDir/usr/bin/sunshine-steam-bigpicture
+          install -Dm644 ../packaging/linux/apps.bazzite.json AppDir/usr/share/sunshine/apps.json
+          cp -f ../packaging/linux/AppImage/AppRun ./AppDir/
+          chmod +x ./AppDir/AppRun
 
-      - name: Upload Flatpak Artifact
+          LINUXDEPLOY_GH="https://github.com/linuxdeploy/linuxdeploy"
+          wget --max-redirect=1 -q "${LINUXDEPLOY_GH}/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+          chmod +x linuxdeploy-x86_64.AppImage
+          wget --max-redirect=1 -q "${LINUXDEPLOY_GH}-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+          chmod +x linuxdeploy-plugin-qt-x86_64.AppImage
+
+          export QMAKE=/usr/lib/qt6/bin/qmake
+          export EXTRA_QT_MODULES="svg;"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          export NO_STRIP=1
+
+          ./linuxdeploy-x86_64.AppImage \
+            --appdir ./AppDir \
+            --plugin qt \
+            --executable ./sunshine \
+            --exclude-library 'libva.so*' \
+            --exclude-library 'libva-*.so*' \
+            --icon-file ../sunshine.png \
+            --desktop-file "./${APP_ID}.desktop" \
+            --output appimage
+
+          mv Sunshine*.AppImage ../artifacts/sunshine-bazzite-x86_64.AppImage
+          chmod +x ../artifacts/sunshine-bazzite-x86_64.AppImage
+          (cd ../artifacts && sha256sum sunshine-bazzite-x86_64.AppImage > SHA256SUMS.txt)
+
+      - name: Upload AppImage Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sunshine-bazzite-x86_64-flatpak
+          name: sunshine-bazzite-x86_64-appimage
           path: |
-            artifacts/sunshine-bazzite-x86_64.flatpak
+            artifacts/sunshine-bazzite-x86_64.AppImage
             artifacts/SHA256SUMS.txt
 
   publish-release:
-    needs: [test-and-lint, build-flatpak]
+    needs: [test-and-lint, build-appimage]
     if: github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - name: Download Flatpak Artifact
+      - name: Download AppImage Artifact
         uses: actions/download-artifact@v4
         with:
-          name: sunshine-bazzite-x86_64-flatpak
+          name: sunshine-bazzite-x86_64-appimage
           path: artifacts
 
       - name: Publish GitHub Release
@@ -246,15 +155,15 @@ jobs:
           RELEASE_TAG="latest"
           if gh release view "$RELEASE_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" \
-              artifacts/sunshine-bazzite-x86_64.flatpak \
+              artifacts/sunshine-bazzite-x86_64.AppImage \
               artifacts/SHA256SUMS.txt \
               --clobber -R "${{ github.repository }}"
           else
             gh release create "$RELEASE_TAG" \
-              artifacts/sunshine-bazzite-x86_64.flatpak \
+              artifacts/sunshine-bazzite-x86_64.AppImage \
               artifacts/SHA256SUMS.txt \
-              --title "Sunshine Bazzite Flatpak (Custom Fork)" \
-              --notes "Automated Flatpak build from ${{ github.ref_name }} (${{ github.sha }})" \
+              --title "Sunshine Bazzite AppImage (Custom Fork)" \
+              --notes "Automated AppImage build from ${{ github.ref_name }} (${{ github.sha }})" \
               -R "${{ github.repository }}"
           fi
 
@@ -268,14 +177,14 @@ jobs:
           if [ -n "$EXTRA_TAG" ] && [ "$EXTRA_TAG" != "latest" ]; then
             if gh release view "$EXTRA_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
               gh release upload "$EXTRA_TAG" \
-                artifacts/sunshine-bazzite-x86_64.flatpak \
+                artifacts/sunshine-bazzite-x86_64.AppImage \
                 artifacts/SHA256SUMS.txt \
                 --clobber -R "${{ github.repository }}"
             else
               gh release create "$EXTRA_TAG" \
-                artifacts/sunshine-bazzite-x86_64.flatpak \
+                artifacts/sunshine-bazzite-x86_64.AppImage \
                 artifacts/SHA256SUMS.txt \
-                --title "Sunshine Bazzite Flatpak ${EXTRA_TAG}" \
+                --title "Sunshine Bazzite AppImage ${EXTRA_TAG}" \
                 --notes "Release ${EXTRA_TAG} (${{ github.sha }})" \
                 -R "${{ github.repository }}"
             fi
