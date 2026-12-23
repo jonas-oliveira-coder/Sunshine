@@ -130,15 +130,19 @@ CLONE_URL="file://${ROOT_DIR}" \
 cp generated-sources.json "${BUILD_DIR}/"
 cp package-lock.json "${BUILD_DIR}/"
 
-# Use local checkout directly so uncommitted changes are included in local builds.
-uv run --locked --no-build --no-sync python - "${BUILD_DIR}/dev.lizardbyte.app.Sunshine.yml" "${ROOT_DIR}" "${SKIP_TESTS}" <<'PY'
+echo "[INFO] Preparando código-fonte local dentro do diretório do manifesto..."
+rm -rf "${BUILD_DIR}/sunshine-src"
+mkdir -p "${BUILD_DIR}/sunshine-src"
+tar --exclude='./build*' --exclude='./.flatpak-builder' --exclude='./artifacts' --exclude='./.venv' -cf - . | tar -xf - -C "${BUILD_DIR}/sunshine-src"
+
+# Use local checkout inside build_dir so uncommitted changes work in --sandbox mode.
+uv run --locked --no-build --no-sync python - "${BUILD_DIR}/dev.lizardbyte.app.Sunshine.yml" "${SKIP_TESTS}" <<'PY'
 import sys
 from pathlib import Path
 import yaml
 
 manifest_path = Path(sys.argv[1])
-root_dir = sys.argv[2]
-skip_tests = sys.argv[3] == "1"
+skip_tests = sys.argv[2] == "1"
 
 data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
 for mod in data.get("modules", []):
@@ -148,7 +152,7 @@ for mod in data.get("modules", []):
         new_sources = []
         for src in mod.get("sources", []):
             if isinstance(src, dict) and src.get("type") == "git":
-                new_sources.append({"type": "dir", "path": root_dir})
+                new_sources.append({"type": "dir", "path": "sunshine-src"})
             else:
                 new_sources.append(src)
         mod["sources"] = new_sources
@@ -158,8 +162,13 @@ PY
 popd >/dev/null
 
 pushd "${BUILD_DIR}" >/dev/null
-echo "[INFO] Executando org.flatpak.Builder com --jobs=${JOBS}..."
+BUILDER_USER_FLAG=()
+if flatpak info --user "org.kde.Sdk//${kde_ver}" >/dev/null 2>&1; then
+  BUILDER_USER_FLAG=(--user)
+fi
+echo "[INFO] Executando org.flatpak.Builder com --jobs=${JOBS} ${BUILDER_USER_FLAG[*]}..."
 run_limited flatpak run org.flatpak.Builder \
+  "${BUILDER_USER_FLAG[@]}" \
   --arch=x86_64 \
   --force-clean \
   --jobs="${JOBS}" \

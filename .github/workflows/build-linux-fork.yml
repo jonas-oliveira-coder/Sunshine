@@ -110,8 +110,8 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y cmake flatpak
-          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          sudo flatpak install -y flathub \
+          flatpak --user remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install -y flathub \
             org.flatpak.Builder \
             org.kde.Platform/x86_64/${KDE_PLATFORM_VERSION} \
             org.kde.Sdk/x86_64/${KDE_PLATFORM_VERSION} \
@@ -177,6 +177,7 @@ jobs:
         working-directory: build
         run: |
           flatpak run org.flatpak.Builder \
+            --user \
             --arch=x86_64 \
             --force-clean \
             --repo=repo \
@@ -184,6 +185,7 @@ jobs:
             --stop-at=cuda build-sunshine "${APP_ID}.yml"
           cp -r .flatpak-builder copy-of-flatpak-builder
           flatpak run org.flatpak.Builder \
+            --user \
             --arch=x86_64 \
             --force-clean \
             --repo=repo \
