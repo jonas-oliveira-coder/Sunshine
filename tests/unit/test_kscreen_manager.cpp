@@ -343,4 +343,17 @@ TEST(KScreenManagerTest, BuildsHostSpawnArgvInFlatpak) {
   EXPECT_EQ(flatpak_argv[3], "-j");
 }
 
+TEST(KScreenManagerTest, ExcludesPortalVirtualOutputFromPhysicalOutputs) {
+  constexpr const char *sample_json = R"({
+    "outputs": [
+      { "name": "eDP-1", "connected": true, "enabled": true, "pos": {"x": 0, "y": 0}, "size": {"width": 1920, "height": 1080} },
+      { "name": "Virtual-virtual-xdp-kde-dev.lizardbyte.app.Sunshine", "connected": true, "enabled": true, "pos": {"x": 1920, "y": 0}, "size": {"width": 1920, "height": 1080} }
+    ]
+  })";
+  const auto parsed = platf::kscreen::parse_kscreen_doctor_json(sample_json);
+  const auto phys = platf::kscreen::filter_physical_enabled_outputs(parsed, "Virtual-virtual-xdp-kde-dev.lizardbyte.app.Sunshine");
+  ASSERT_EQ(phys.size(), 1u);
+  EXPECT_EQ(phys[0], "eDP-1");
+}
+
 #endif

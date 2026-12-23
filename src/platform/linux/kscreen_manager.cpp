@@ -357,7 +357,8 @@ namespace platf::kscreen {
       if (
         out.name == virtual_output_name ||
         out.name.starts_with("Sunshine-") ||
-        out.name.starts_with("Virtual-Sunshine-")
+        out.name.starts_with("Virtual-Sunshine-") ||
+        out.name.starts_with("Virtual-virtual-xdp-kde-")
       ) {
         continue;
       }
@@ -376,7 +377,9 @@ namespace platf::kscreen {
     }
 
     bool is_virtual_sunshine_name(std::string_view name) {
-      return name.starts_with("Sunshine-") || name.starts_with("Virtual-Sunshine-");
+      return name.starts_with("Sunshine-") ||
+             name.starts_with("Virtual-Sunshine-") ||
+             name.starts_with("Virtual-virtual-xdp-kde-");
     }
   }  // namespace
 
@@ -660,7 +663,8 @@ namespace platf::kscreen {
     for (const auto &out : outputs) {
       if (!out.enabled &&
           !out.name.starts_with("Virtual-Sunshine-") &&
-          !out.name.starts_with("Sunshine-")) {
+          !out.name.starts_with("Sunshine-") &&
+          !out.name.starts_with("Virtual-virtual-xdp-kde-")) {
         cmd_args.push_back("output." + out.name + ".enable");
       }
     }

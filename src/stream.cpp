@@ -789,6 +789,9 @@ namespace stream {
           }
           break;
         case ENET_EVENT_TYPE_CONNECT:
+          // Allow up to 15s-30s on ENet control peer so transient Wi-Fi/VPN jitter
+          // or packet bursts do not prematurely drop the session at 5-7s.
+          enet_peer_timeout(event.peer, 0, 15000, 30000);
           BOOST_LOG(info) << "CLIENT CONNECTED"sv;
           break;
         case ENET_EVENT_TYPE_DISCONNECT:
