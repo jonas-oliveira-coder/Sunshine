@@ -28,7 +28,7 @@ jobs:
     steps:
       - name: Install base tools in Fedora container
         run: |
-          dnf install -y git sudo ca-certificates findutils which procps-ng
+          dnf install -y git sudo ca-certificates findutils which procps-ng libquadmath
           touch "$HOME/.bashrc"
 
       - name: Checkout
