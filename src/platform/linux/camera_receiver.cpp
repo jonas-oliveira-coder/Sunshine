@@ -599,7 +599,9 @@ namespace platf::camera {
           pw_source->push_frame(yuyv_buf);
         }
         if (v4l2_fd >= 0) {
-          (void) ::write(v4l2_fd, yuyv_buf.data(), yuyv_buf.size());
+          if (const ssize_t written = ::write(v4l2_fd, yuyv_buf.data(), yuyv_buf.size()); written < 0) {
+            BOOST_LOG(debug) << "camera_receiver: v4l2 write failed: " << std::strerror(errno);
+          }
         }
       }
 
