@@ -78,6 +78,37 @@ Options: `--check-only` (validate system and permissions), `--version <tag>` (in
   ./scripts/local_appimage_build.sh --jobs 3
   ```
 
+#### Troubleshooting Wi-Fi Disconnects (Linux / MediaTek MT7921 & Packet Size)
+
+1. **Wi-Fi disconnects after ~10–17 seconds (`mt7921e` / TDLS `key addition failed`):**
+   - **Symptom:** The stream starts normally over 5 GHz Wi-Fi, then freezes after ~2–3 s and disconnects 10–17 s later (`CLIENT DISCONNECTED`, wireless ADB also drops).
+   - **How to confirm:**
+     ```bash
+     journalctl -u wpa_supplicant | grep -i tdls
+     ```
+     If affected, you will see `nl80211: kernel reports: key addition failed` and `TDLS: Failed to set TPK to the driver`.
+   - **Cause:** Android/Qualcomm devices (e.g., Samsung Galaxy S23) trigger 802.11z TDLS direct peer-to-peer setup after ~2 s of sustained LAN streaming. The Linux `mt7921e` driver fails to install the TDLS encryption key (TPK), leaving a half-open link with 100% packet loss until the stream times out.
+   - **Permanent fix (no reboot, persists across Bazzite/OSTree updates — replace `wlp3s0` if your interface name differs):**
+     ```bash
+     sudo cp -a /etc/sysconfig/wpa_supplicant /etc/sysconfig/wpa_supplicant.bak
+     sudo sed -i 's|^OTHER_ARGS=.*|OTHER_ARGS="-s -O /run/wpa_supplicant"|' /etc/sysconfig/wpa_supplicant
+     printf '#!/bin/sh\nif [ "$1" = "wlp3s0" ] && [ "$2" = "up" ]; then\n    /usr/bin/wpa_cli -p /run/wpa_supplicant -i "$1" set tdls_disabled 1\nfi\n' | sudo tee /etc/NetworkManager/dispatcher.d/99-disable-tdls >/dev/null
+     sudo chmod 0755 /etc/NetworkManager/dispatcher.d/99-disable-tdls
+     sudo systemctl restart wpa_supplicant NetworkManager
+     sleep 5
+     sudo wpa_cli -p /run/wpa_supplicant -i wlp3s0 set tdls_disabled 1
+     ```
+     The last command should print `OK`. (Note: `wpa_cli get tdls_disabled` is not supported and returns `FAIL`.)
+   - **Rollback:**
+     ```bash
+     sudo mv -f /etc/sysconfig/wpa_supplicant.bak /etc/sysconfig/wpa_supplicant
+     sudo rm -f /etc/NetworkManager/dispatcher.d/99-disable-tdls
+     sudo systemctl restart wpa_supplicant NetworkManager
+     ```
+
+2. **Do not force `packetsize = 1024` globally in `~/.config/sunshine/sunshine.conf`:**
+   - Leave `packetsize` unset (`0`, default). The custom Moonlight Android fork automatically negotiates `1392` bytes on local LAN Wi-Fi and `1024` bytes on Tailscale (`100.64.0.0/10`, avoiding WireGuard 1280 MTU fragmentation). Forcing `1024` globally causes packet size / FEC mismatches with LAN clients.
+
 ## ℹ️ About
 
 Sunshine is a self-hosted game stream host for Moonlight.
