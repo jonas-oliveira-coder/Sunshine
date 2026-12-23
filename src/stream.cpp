@@ -792,7 +792,9 @@ namespace stream {
           BOOST_LOG(info) << "CLIENT CONNECTED"sv;
           break;
         case ENET_EVENT_TYPE_DISCONNECT:
-          BOOST_LOG(info) << "CLIENT DISCONNECTED"sv;
+          BOOST_LOG(info) << "CLIENT DISCONNECTED (peer="sv
+                          << platf::from_sockaddr((sockaddr *) &event.peer->address.address)
+                          << ", data="sv << event.data << ")"sv;
           // No more clients to send video data to ^_^
           if (session->state == session::state_e::RUNNING) {
             session::stop(*session);
