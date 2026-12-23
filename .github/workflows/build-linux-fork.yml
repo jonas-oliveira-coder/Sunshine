@@ -172,7 +172,10 @@ jobs:
             -DSUNSHINE_CONFIGURE_FLATPAK_MAN=ON \
             -DSUNSHINE_CONFIGURE_ONLY=ON
 
-          # Tests already run in test-and-lint; skip xvfb test module in Flatpak CI build.
+          # Tests already run in test-and-lint; skip xvfb and use local checkout in Flatpak CI build.
+          mkdir -p build/sunshine-src
+          tar --exclude='./build*' --exclude='./.flatpak-builder' --exclude='./artifacts' --exclude='./.venv' -cf - . | tar -xf - -C build/sunshine-src
+
           uv run --locked --no-build --no-sync python - "build/${APP_ID}.yml" <<'PY'
           import sys
           from pathlib import Path
@@ -184,6 +187,10 @@ jobs:
           for mod in data.get("modules", []):
               if isinstance(mod, dict) and mod.get("name") == "sunshine":
                   mod["run-tests"] = False
+                  mod["sources"] = [
+                      {"type": "dir", "path": "sunshine-src"} if (isinstance(s, dict) and s.get("type") == "git") else s
+                      for s in mod.get("sources", [])
+                  ]
           manifest_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
           PY
 

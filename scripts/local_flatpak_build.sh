@@ -77,28 +77,10 @@ mkdir -p "${BUILD_DIR}" "$(dirname "${BUNDLE_OUT}")"
 pushd "${ROOT_DIR}" >/dev/null
 
 uv sync --locked --only-group flatpak --no-install-project
-uv run --locked --no-build --no-sync python -m flatpak_node_generator npm package-lock.json
-
-uv export \
-  --quiet \
-  --locked \
-  --only-group glad \
-  --no-emit-project \
-  --no-emit-local \
-  --no-header \
-  --output-file "${BUILD_DIR}/glad-requirements.txt"
-
-ignore_installed="$(
-  uv run --locked --no-build --no-sync python - "${BUILD_DIR}/glad-requirements.txt" <<'PY'
-import sys
-from pathlib import Path
-import requirements
-
-with Path(sys.argv[1]).open(encoding="utf-8") as f:
-    pkgs = requirements.parse(f)
-    print(",".join(sorted({p.name.casefold() for p in pkgs if p.name})))
-PY
-)"
+if [[ ! -f "${BUILD_DIR}/generated-sources.json" ]]; then
+  uv run --locked --no-build --no-sync python -m flatpak_node_generator npm package-lock.json
+  cp generated-sources.json "${BUILD_DIR}/"
+fi
 
 kde_ver="$(
   uv run --locked --no-build --no-sync python - <<'PY'
@@ -109,13 +91,36 @@ print(m["runtime-version"])
 PY
 )"
 
-uv run --locked --no-build --no-sync python \
-  ./packaging/linux/flatpak/deps/flatpak-builder-tools/pip/flatpak-pip-generator.py \
-  --runtime="org.kde.Sdk//${kde_ver}" \
-  --output "${BUILD_DIR}/glad-dependencies" \
-  --build-only \
-  --ignore-installed="${ignore_installed}" \
-  --requirements-file="${BUILD_DIR}/glad-requirements.txt"
+if [[ ! -f "${BUILD_DIR}/glad-dependencies.json" ]]; then
+  uv export \
+    --quiet \
+    --locked \
+    --only-group glad \
+    --no-emit-project \
+    --no-emit-local \
+    --no-header \
+    --output-file "${BUILD_DIR}/glad-requirements.txt"
+
+  ignore_installed="$(
+    uv run --locked --no-build --no-sync python - "${BUILD_DIR}/glad-requirements.txt" <<'PY'
+import sys
+from pathlib import Path
+import requirements
+
+with Path(sys.argv[1]).open(encoding="utf-8") as f:
+    pkgs = requirements.parse(f)
+    print(",".join(sorted({p.name.casefold() for p in pkgs if p.name})))
+PY
+)"
+
+  uv run --locked --no-build --no-sync python \
+    ./packaging/linux/flatpak/deps/flatpak-builder-tools/pip/flatpak-pip-generator.py \
+    --runtime="org.kde.Sdk//${kde_ver}" \
+    --output "${BUILD_DIR}/glad-dependencies" \
+    --build-only \
+    --ignore-installed="${ignore_installed}" \
+    --requirements-file="${BUILD_DIR}/glad-requirements.txt"
+fi
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)" \
 COMMIT="$(git rev-parse HEAD)" \
@@ -127,7 +132,6 @@ CLONE_URL="file://${ROOT_DIR}" \
     -DSUNSHINE_CONFIGURE_FLATPAK_MAN=ON \
     -DSUNSHINE_CONFIGURE_ONLY=ON
 
-cp generated-sources.json "${BUILD_DIR}/"
 cp package-lock.json "${BUILD_DIR}/"
 
 echo "[INFO] Preparando código-fonte local dentro do diretório do manifesto..."
