@@ -51,7 +51,7 @@ jobs:
           bash tests/test_install_sh.sh
 
   build-flatpak:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Free disk space
         uses: LizardByte/actions/actions/more_space@81873587bacc6842098865a35bbb32f2f21cee3b
@@ -109,14 +109,13 @@ jobs:
       - name: Setup Flatpak SDK & Builder
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y cmake flatpak
+          sudo apt-get install -y cmake flatpak flatpak-builder
           flatpak --user remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak --user install -y flathub \
-            org.flatpak.Builder \
             org.kde.Platform/x86_64/${KDE_PLATFORM_VERSION} \
             org.kde.Sdk/x86_64/${KDE_PLATFORM_VERSION} \
             org.freedesktop.Sdk.Extension.node${NODE_VERSION}/x86_64/${FREEDESKTOP_SDK_VERSION}
-          flatpak run org.flatpak.Builder --version
+          flatpak-builder --version
 
       - name: Generate Node & Python Flatpak sources
         run: |
@@ -176,7 +175,7 @@ jobs:
       - name: Build Flatpak & Create Bundle
         working-directory: build
         run: |
-          flatpak run org.flatpak.Builder \
+          flatpak-builder \
             --user \
             --arch=x86_64 \
             --force-clean \
@@ -184,7 +183,7 @@ jobs:
             --sandbox \
             --stop-at=cuda build-sunshine "${APP_ID}.yml"
           cp -r .flatpak-builder copy-of-flatpak-builder
-          flatpak run org.flatpak.Builder \
+          flatpak-builder \
             --user \
             --arch=x86_64 \
             --force-clean \
