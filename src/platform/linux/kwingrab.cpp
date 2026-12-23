@@ -112,7 +112,8 @@ namespace kwin {
             create_file = false;
             continue;
           }
-          if (!entry_executablepath.empty() && std::filesystem::exists(entry_executablepath)) {
+          std::error_code ec;
+          if (!entry_executablepath.empty() && std::filesystem::exists(entry_executablepath, ec) && !ec) {
             // This entry is for another sunshine executable that still exists
             BOOST_LOG(debug) << "[kwingrab] Ignoring other valid temporary KWin wayland permission file: "sv << entry;
             continue;
