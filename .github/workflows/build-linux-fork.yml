@@ -51,7 +51,6 @@ jobs:
           bash tests/test_install_sh.sh
 
   build-flatpak:
-    needs: test-and-lint
     runs-on: ubuntu-22.04
     steps:
       - name: Free disk space
@@ -111,8 +110,8 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y cmake flatpak
-          flatpak --user remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          flatpak --user install -y flathub \
+          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install -y flathub \
             org.flatpak.Builder \
             org.kde.Platform/x86_64/${KDE_PLATFORM_VERSION} \
             org.kde.Sdk/x86_64/${KDE_PLATFORM_VERSION} \
@@ -206,8 +205,18 @@ jobs:
             artifacts/sunshine-bazzite-x86_64.flatpak
             artifacts/SHA256SUMS.txt
 
+  publish-release:
+    needs: [test-and-lint, build-flatpak]
+    if: github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Flatpak Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sunshine-bazzite-x86_64-flatpak
+          path: artifacts
+
       - name: Publish GitHub Release
-        if: github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
